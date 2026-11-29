@@ -1,17 +1,33 @@
 """Four attributed exposures of a rejected or area-filtered capsule."""
 
 from concurrent.futures import Future
-from math import ceil
+from math import atan2, ceil, degrees
 from pathlib import Path
 from threading import Event
 from typing import cast
 
-from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, Signal, Slot
+from PySide6.QtCore import (
+    QPoint,
+    QRect,
+    QRectF,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
+    QColor,
     QHideEvent,
+    QIcon,
     QImage,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QPolygon,
+    QRegion,
     QResizeEvent,
     QShowEvent,
 )
@@ -40,18 +56,76 @@ from capsule_vision.localization.languages import Language
 from .finding_overlay import finding_caption
 from .future_delivery import FutureDelivery
 from .history_event_table import HistoryEventTable, record_time
-from .history_image import HistoryImageViewport
+from .history_image import HistoryImageViewport, photo_panel_extents
 from .history_page import inspection_reason
 from .image_tools import image_icon
 from .ng_capsule_images import ExposureImage, load_images
-from .production_presentation import image_transform
 from .style import Style, theme_colors
 
 
 class _CapsuleButton(QPushButton):
+    def __init__(self, parent: QWidget, *, upper_left: bool) -> None:
+        super().__init__(parent)
+        self._upper_left = upper_left
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
     def hitButton(self, pos: QPoint) -> bool:
-        # The style normally excludes the transparent margin from hit testing.
-        return self.rect().contains(pos)
+        return self.mask().contains(pos)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        w, h = self.width(), self.height()
+        triangle = QPolygon(
+            [
+                QPoint(w, 0),
+                QPoint(0, h),
+                QPoint() if self._upper_left else QPoint(w, h),
+            ]
+        )
+        self.setMask(QRegion(triangle))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        colors = theme_colors(self)
+        focus = self.hasFocus() and self.window().testAttribute(
+            Qt.WidgetAttribute.WA_KeyboardFocusChange
+        )
+        edge = QColor(colors.border)
+        fill = colors.surface
+        if self.isEnabled():
+            fill = colors.selected if self.isDown() else colors.raised
+            edge = QColor(colors.secondary)
+            if focus or self.isDown():
+                edge = QColor(colors.accent)
+            elif not self.underMouse():
+                edge.setAlphaF(0.55)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor(colors.background))
+        w, h = self.width(), self.height()
+        diameter = min(32.0, w / 3, h / 6)
+        length = 4 * diameter
+        y = min(Style.space, w / 6) + length / 2
+        # Center the strip across the wedge at this height, mirrored at the far corner.
+        x = w * (1 - y / h) / 2
+        painter.translate(
+            x if self._upper_left else w - x, y if self._upper_left else h - y
+        )
+        painter.setBrush(QColor(fill))
+        painter.setPen(QPen(edge, 2 if focus else 1))
+        painter.save()
+        painter.rotate(degrees(atan2(w, h)))
+        painter.drawRoundedRect(
+            QRectF(-diameter / 2, -length / 2, diameter, length),
+            diameter / 2,
+            diameter / 2,
+        )
+        painter.restore()
+        side = max(1, round(min(Style.icon, diameter * 0.8)))
+        icon = QRect(0, 0, side, side)
+        icon.moveCenter(QPoint())
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        self.icon().paint(painter, icon, Qt.AlignmentFlag.AlignCenter, mode)
+        painter.end()
 
 
 class _ExposureGallery(QWidget):
@@ -65,12 +139,8 @@ class _ExposureGallery(QWidget):
         for header in self.headers:
             header.setAlignment(Qt.AlignmentFlag.AlignCenter)
             header.setProperty("role", "secondary")
-        self.previous = _CapsuleButton(self)
-        self.next = _CapsuleButton(self)
-        for button in (self.previous, self.next):
-            button.setFixedSize(Style.touch, Style.touch)
-            button.setIconSize(QSize(18, 18))
-            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.previous = _CapsuleButton(self, upper_left=True)
+        self.next = _CapsuleButton(self, upper_left=False)
 
     def set_language(self, language: Language) -> None:
         for button, icon, key in (
@@ -81,10 +151,20 @@ class _ExposureGallery(QWidget):
             button.setAccessibleName(text(key, language))
             button.setToolTip(button.accessibleName())
 
-    def fit_images(self, width: int, height: int) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.fillRect(
+            0,
+            0,
+            self.width(),
+            self.cells[0].height(),
+            QColor(theme_colors(self).border),
+        )
+        painter.end()
+
+    def fit_images(self, width: int, height: int, *, fill_width: bool = False) -> None:
         gap = Style.icon_text_gap
         caption = self.headers[0].sizeHint().height()
-        min_face = self.previous.iconSize().width()
         source = self.photo_size
         if source is None:
             cell = self.cells[0]
@@ -94,37 +174,42 @@ class _ExposureGallery(QWidget):
             )
 
         columns = len(self.cells)
-        w = max(1, (width - 2 * (min_face + gap) - (columns - 1) * gap) // columns)
-        h = max(1, height - caption - gap)
-        if self.photo_size is None:
-            w, h = min(w, source[0]), min(h, source[1])
-        fit = image_transform(*source, w, h)
-        tile = QSize(min(w, ceil(fit.width)), min(h, ceil(fit.height)))
-        photos_width = columns * tile.width() + (columns - 1) * gap
-        face = max(min_face, min(Style.touch, (width - photos_width) // 2 - gap))
-        rail = face + gap
-        photo_top = max(0, (Style.touch - tile.height() + 1) // 2)
-        caption_y = photo_top + tile.height() + gap
-        self.resize(2 * rail + photos_width, max(Style.touch, caption_y + caption))
-        # Use spare width for full button faces. When space is tight, only the
-        # transparent part of each touch target extends over the photograph.
-        for button, inner in ((self.previous, "right"), (self.next, "left")):
-            style = (
-                f"QPushButton {{ margin-{inner}: {Style.touch - face}px; padding: 0; }}"
-                if face < Style.touch
-                else ""
+        gutters = (columns - 1) * gap
+        available = max(columns + 1, width - gutters)
+        slope = max(1 / 12, min(1 / 6, source[0] / (2 * source[1])))
+        photo_span, photo_height = photo_panel_extents(*source, slope)
+        ratio = photo_span / photo_height
+        # Fit four spans plus one corner cut. Each photo keeps a pixel of
+        # clearance at both edges. The broad end of a triangle can hold a touch target.
+        touch_height = ceil(Style.touch * (1 + 1 / slope))
+        ideal_height = 2 + (available - 2 * (columns + slope)) / (
+            columns * ratio + slope
+        )
+        desired = (
+            max(touch_height, ceil(ideal_height)) if self.photo_size else touch_height
+        )
+        h = max(1, min(height - caption - gap, desired))
+        cut = max(1, round(h * slope))
+        if not fill_width:
+            available = min(
+                available, columns * (ceil(max(1, h - 2) * ratio) + 2) + cut
             )
-            if button.styleSheet() != style:
-                button.setStyleSheet(style)
+        # Put the integer rounding remainder in the corner, leaving four equal panels.
+        span = max(
+            1, min((available - 1) // columns, round((available - cut) / columns))
+        )
+        slant = available - columns * span
+        strip_width = available + gutters
+        self.resize(strip_width, h + gap + caption)
         for col, (header, cell) in enumerate(
             zip(self.headers, self.cells, strict=True)
         ):
-            x = rail + col * (tile.width() + gap)
-            cell.setGeometry(x, photo_top, tile.width(), tile.height())
-            header.setGeometry(x, caption_y, tile.width(), caption)
-        middle = photo_top + (tile.height() - Style.touch) // 2
-        self.previous.move(0, middle)
-        self.next.move(self.width() - Style.touch, middle)
+            x = col * (span + gap)
+            cell.set_panel_geometry(QRect(x, 0, span + slant, h), slant)
+            header.setGeometry(x, h + gap, span, caption)
+        self.previous.setGeometry(0, 0, slant, h)
+        self.next.setGeometry(strip_width - slant, 0, slant, h)
+        self.update()
 
 
 class _CapsulePane(QWidget):
@@ -161,7 +246,7 @@ class _CapsulePane(QWidget):
                 + min(3, self.table.rowCount()) * row
                 + 2 * self.table.frameWidth()
             )
-            self.gallery.fit_images(width, height - table_height - gap)
+            self.gallery.fit_images(width, height - table_height - gap, fill_width=True)
             self.gallery.move((width - self.gallery.width()) // 2, 0)
             top = self.gallery.height() + gap
             self.table.setGeometry(0, top, width, max(0, height - top))

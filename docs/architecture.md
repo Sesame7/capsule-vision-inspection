@@ -1251,9 +1251,9 @@ queries leave the sort choice in place.
 Selecting a row reads the channel's camera, slot and ROI from its frozen Run
 layout. This limited History query is available to Guest. Full Run configuration
 review requires Engineer or Administrator. Each numbered exposure shows the whole
-channel ROI from its member's linked PNG, with both mirror views in their original
-orientation and aspect ratio. Effective ViMo rectangles assigned to the channel
-are clipped to the ROI and translated to its origin when image dimensions match.
+channel ROI from its member's linked PNG, including both mirror views. When the
+image dimensions match, the gallery clips the channel's effective ViMo rectangles
+to the ROI and translates them to its origin.
 Their captions use the recorded label and any measured Mask Area of the whole region.
 Filtered rows show `OK` beside the channel. Their excluded representatives use
 dashed amber rectangles and amber measured captions. Exposure tooltips identify
@@ -1261,13 +1261,18 @@ the exclusion even when the PNG is missing.
 A conservative final NG supplies no additional findings. A missing ROI, unusable
 link or incompatible image leaves that exposure unavailable.
 
-The four photographs fit side by side at their frozen ROI proportions. A single
-row of numbers 1–4 sits directly below them, each centered beneath its exposure.
-In portrait the table fills the space below the photos. In landscape it fills
-the space to their right. Arrows at the edges of the group select the adjacent
-capsule in filtered table order, crossing a page boundary when needed and
-scrolling the selected row into view. At the first or last capsule the
-corresponding arrow is disabled.
+The gallery shows the four exposures in stored slot order in a single row of
+parallelograms with parallel separators. Each panel fits its complete ROI using
+a shallow clockwise rotation and a uniform scale. Finding boxes and captions
+use the same transform. Exposure numbers 1–4 stay horizontal and centered
+beneath their panels. The table fills the remaining space below the gallery
+in portrait and to its right in landscape.
+
+The entire upper-left triangle selects the previous capsule and the entire
+lower-right triangle selects the next. Each has a capsule-shaped button face,
+a localized accessible name and keyboard focus. Navigation follows the filtered
+table order across page boundaries and scrolls the selection into view.
+The corresponding button is disabled at either end of the list.
 
 Exposure tooltips and accessibility text retain Cycle identity, recorded channel status,
 reasons and missing-image details. With the table focused, Shift+F1 shows those

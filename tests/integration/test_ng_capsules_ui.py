@@ -6,14 +6,16 @@ from concurrent.futures import Future
 from contextlib import closing
 from dataclasses import replace
 from hashlib import sha256
+from itertools import pairwise
+from math import hypot
 from pathlib import Path
 from shutil import copytree
 from threading import Event, get_ident
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QDate, QPoint, QSize, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QDate, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 from tests.support.application import WAIT
@@ -28,6 +30,7 @@ from tests.support.ng_capsules import (
 from tests.support.qt import close_window, delete_widget, ensure_test_fonts, until
 from tests.support.startup import authenticated_startup, saved_data
 
+from capsule_vision.application.history import HistoryFinding
 from capsule_vision.application.history_review import open_history_review
 from capsule_vision.application.identity_models import AuthorizationError
 from capsule_vision.application.ng_capsules import (
@@ -46,7 +49,6 @@ from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_review_window import HistoryReviewWindow
 from capsule_vision.ui.ng_capsule_images import ExposureImage, exposure_image
 from capsule_vision.ui.ng_capsules_page import NgCapsulesPage
-from capsule_vision.ui.production_presentation import image_transform
 from capsule_vision.ui.style import Style
 
 
@@ -666,6 +668,74 @@ def test_rapid_selection_coalesces_image_reads_and_dispose_is_nonblocking(
             delete_widget(page)
 
 
+def test_gallery_contains_rigidly_rotated_photos_and_their_findings(
+    qapp: QApplication,
+) -> None:
+    page = NgCapsulesPage(None)
+    gallery = page.gallery
+    photo = QImage(100, 200, QImage.Format.Format_RGB32)
+    photo.fill(Qt.GlobalColor.white)
+    corners = ((0, 0), (90, 0), (90, 190), (0, 190))
+    box = BoundingRect(20, 65, 45, 25)
+    painter = QPainter(photo)
+    for x, y in corners:
+        painter.fillRect(x, y, 10, 10, Qt.GlobalColor.green)
+    painter.fillRect(box.x, box.y, box.width, box.height, Qt.GlobalColor.blue)
+    painter.end()
+
+    try:
+        page.show()
+        gallery.show()
+        qapp.processEvents()
+        gallery.photo_size = (photo.width(), photo.height())
+        gallery.fit_images(1000, 424)
+        for i, cell in enumerate(gallery.cells):
+            cell.set_image(photo, (HistoryFinding("Dent", box, (1,), 80, i % 2 == 1),))
+        raster = gallery.grab().toImage()
+        span = gallery.headers[0].width()
+        height = gallery.cells[0].height()
+        slant = gallery.cells[0].width() - span
+        assert 0 < slant < span
+        diagonal = hypot(slant, height)
+        cosine, sine = height / diagonal, slant / diagonal
+        # Largest rotated rectangle between the parallel sides and horizontal ends,
+        # allowing one pixel of clearance on each edge of the native mask.
+        scale = min(
+            (span - 2) * cosine / photo.width(),
+            (height - 2) / (photo.width() * sine + photo.height() * cosine),
+        )
+
+        def color_at(origin: QPoint, x: int, y: int) -> QColor:
+            dx = (x - photo.width() / 2) * scale
+            dy = (y - photo.height() / 2) * scale
+            point = QPointF(
+                origin.x() + (span + slant) / 2 + cosine * dx - sine * dy,
+                origin.y() + height / 2 + sine * dx + cosine * dy,
+            )
+            return raster.pixelColor((point * raster.devicePixelRatio()).toPoint())
+
+        for index, cell in enumerate(gallery.cells):
+            origin = cell.pos()
+            assert all(
+                color_at(origin, x + 5, y + 5) == QColor(Qt.GlobalColor.green)
+                for x, y in corners
+            )
+            # Sample across the marked patch's right edge, away from its caption.
+            right = box.x + box.width
+            assert color_at(origin, right - 5, 78) == QColor(Qt.GlobalColor.blue)
+            assert color_at(origin, right + 5, 78) == QColor(Qt.GlobalColor.white)
+            edge = [color_at(origin, right, y) for y in range(67, 89)]
+            assert QColor(Style.warning if index % 2 else Style.ng) in edge
+            for y in (1, cell.height() // 2, cell.height() - 2):
+                left = round(slant * (1 - y / cell.height()))
+                assert gallery.childAt(origin + QPoint(left + span // 2, y)) is cell
+                if index:
+                    assert gallery.childAt(origin + QPoint(left - 2, y)) is None
+    finally:
+        page.dispose()
+        delete_widget(page)
+
+
 @pytest.mark.parametrize("roi_width", (30, 230))
 def test_gallery_packs_fitted_images_and_allocates_remaining_space(
     qapp: QApplication, tmp_path: Path, roi_width: int
@@ -702,6 +772,7 @@ def test_gallery_packs_fitted_images_and_allocates_remaining_space(
                 pane = gallery.parentWidget()
                 assert pane is not None
                 if width < height:
+                    assert group.width() == pane.width()
                     assert (
                         group.top() == 0
                         and table.top() == group.bottom() + 1 + Style.small
@@ -732,7 +803,8 @@ def test_gallery_packs_fitted_images_and_allocates_remaining_space(
                 for i, cell in enumerate(cells):
                     assert cell.size() == cells[0].size() and cell.image == images[i]
                     assert gallery.headers[i].x() == cell.x()
-                    assert gallery.headers[i].width() == cell.width()
+                    assert 0 < gallery.headers[i].width() < cell.width()
+                    assert not cell.mask().isEmpty() and cell.mask() == cells[0].mask()
                     assert (
                         gallery.headers[i].y()
                         == cell.geometry().bottom() + 1 + Style.icon_text_gap
@@ -741,29 +813,41 @@ def test_gallery_packs_fitted_images_and_allocates_remaining_space(
                         gallery.headers[i].alignment() == Qt.AlignmentFlag.AlignCenter
                     )
                 assert cells[0].overlays == overlays
-                fit = image_transform(
-                    roi_width, RECT.height, cells[0].width(), cells[0].height()
+                span = gallery.headers[0].width()
+                slant = cells[0].width() - span
+                assert (
+                    cells[0].x() == 0
+                    and cells[-1].geometry().right() == gallery.rect().right()
                 )
-                assert abs(fit.width - cells[0].width()) < 1
-                assert abs(fit.height - cells[0].height()) < max(
-                    1, RECT.height / roi_width
+                assert all(
+                    b.x() - a.x() == span + Style.icon_text_gap
+                    for a, b in pairwise(cells)
                 )
-                gutter = cells[1].x() - cells[0].x() - fit.width
-                assert 3 <= gutter <= 6
-                center = (
-                    cells[0].geometry().top() + cells[-1].geometry().bottom()
-                ) // 2
-                for arrow in (gallery.previous, gallery.next):
-                    assert arrow.size() == QSize(Style.touch, Style.touch)
-                    assert abs(arrow.geometry().center().y() - center) <= 1
-            # Even the transparent inner edge of each portrait control takes a tap.
-            assert gallery.childAt(gallery.next.pos() + QPoint(2, 22)) is gallery.next
-            QTest.mouseClick(gallery.next, Qt.MouseButton.LeftButton, pos=QPoint(2, 22))
-            assert page.table.currentRow() == 1
-            QTest.mouseClick(
-                gallery.previous, Qt.MouseButton.LeftButton, pos=QPoint(41, 22)
-            )
-            assert page.table.currentRow() == 0
+                for arrow, cell, x in (
+                    (gallery.previous, cells[0], 0),
+                    (gallery.next, cells[-1], gallery.width() - slant),
+                ):
+                    assert arrow.geometry() == QRect(x, 0, slant, cell.height())
+                    # Every pixel of the corner belongs to the button; none belongs to the photo.
+                    corner = QRegion(arrow.geometry()).subtracted(
+                        cell.mask().translated(cell.pos())
+                    )
+                    assert arrow.mask().translated(arrow.pos()) == corner
+                    assert arrow.focusPolicy() == Qt.FocusPolicy.StrongFocus
+            for arrow, row in ((gallery.next, 1), (gallery.previous, 0)):
+                # Tap the narrow end, well away from the arrow icon.
+                near_tip = QPoint(2, 7 * arrow.height() // 8)
+                outside = QPoint(arrow.width() - 2, arrow.height() - 2)
+                if arrow is gallery.next:
+                    near_tip = arrow.rect().bottomRight() - near_tip
+                    outside = QPoint(2, 2)
+                assert not arrow.hitButton(outside)
+                QTest.mouseClick(arrow, Qt.MouseButton.LeftButton, pos=outside)
+                assert page.table.currentRow() != row
+                assert arrow.hitButton(near_tip)
+                assert gallery.childAt(arrow.pos() + near_tip) is arrow
+                QTest.mouseClick(arrow, Qt.MouseButton.LeftButton, pos=near_tip)
+                assert page.table.currentRow() == row
         finally:
             window.close()
             delete_widget(window)

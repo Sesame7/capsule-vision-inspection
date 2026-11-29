@@ -1,14 +1,17 @@
 """Read-only presentation of one linked archive image and its stored evidence."""
 
+from math import atan, degrees, hypot
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor,
     QImage,
     QImageReader,
     QPainter,
     QPaintEvent,
+    QPolygon,
+    QRegion,
     QResizeEvent,
     QShowEvent,
     QTextOption,
@@ -52,13 +55,42 @@ def read_archived_png(
     return image, ""
 
 
+def photo_panel_extents(width: int, height: int, slope: float) -> tuple[float, float]:
+    """Horizontal panel span and vertical height needed by a 1:1 slope-aligned photo."""
+    diagonal = hypot(1, slope)
+    return width * diagonal, (height + width * slope) / diagonal
+
+
 class HistoryImageViewport(QWidget):
     def __init__(
         self, image: QImage, findings: tuple[HistoryFinding, ...], parent: QWidget
     ) -> None:
         super().__init__(parent)
+        self._panel_slant = 0
         self.empty_text = ""
         self.set_image(image, findings)
+
+    def set_panel_geometry(self, bounds: QRect, slant: int) -> None:
+        """Apply the NG gallery layout and keep its mask in the same coordinates."""
+        same_shape = self.size() == bounds.size() and self._panel_slant == slant
+        self.setGeometry(bounds)
+        if same_shape:
+            return
+        self._panel_slant = slant
+        w, h = self.width(), self.height()
+        self.setMask(
+            QRegion(
+                QPolygon(
+                    [
+                        QPoint(slant, 0),
+                        QPoint(w, 0),
+                        QPoint(w - slant, h),
+                        QPoint(0, h),
+                    ]
+                )
+            )
+        )
+        self.update()
 
     def set_image(self, image: QImage, findings: tuple[HistoryFinding, ...]) -> None:
         self.image = image
@@ -83,17 +115,42 @@ class HistoryImageViewport(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0d0f12"))
+        canvas = self.rect()
         if self.image.isNull():
             colors = theme_colors(self)
-            painter.fillRect(self.rect(), QColor(colors.raised))
+            painter.fillRect(canvas, QColor(colors.raised))
             painter.setPen(QColor(colors.secondary))
             options = QTextOption(Qt.AlignmentFlag.AlignCenter)
             options.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-            painter.drawText(QRectF(self.rect()), self.empty_text, options)
-        elif min(self.width(), self.height()) > 0:
+            inset = self._panel_slant / 2
+            painter.drawText(
+                QRectF(canvas).adjusted(inset, 0, -inset, 0), self.empty_text, options
+            )
+        elif not canvas.isEmpty():
+            painter.fillRect(canvas, QColor("#0d0f12"))
+            scale = None
+            if slant := self._panel_slant:
+                slope = slant / canvas.height()
+                span, height = photo_panel_extents(
+                    self.image.width(), self.image.height(), slope
+                )
+                # The side-to-side clearance is perpendicular to the sloped
+                # edges. Leave one logical pixel per edge for the raster mask.
+                scale = min(
+                    max(1, canvas.width() - slant - 2) / span,
+                    max(1, canvas.height() - 2) / height,
+                )
+                center = QRectF(canvas).center()
+                painter.translate(center)
+                painter.rotate(degrees(atan(slope)))
+                painter.translate(-center)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             transform = image_transform(
-                self.image.width(), self.image.height(), self.width(), self.height()
+                self.image.width(),
+                self.image.height(),
+                canvas.width(),
+                canvas.height(),
+                scale=scale,
             )
             area = QRectF(transform.x, transform.y, transform.width, transform.height)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
