@@ -1405,11 +1405,15 @@ class VisionPage(QWidget):
 
     @property
     def reference_mode(self) -> ReferenceMode:
-        if self.camera not in self._reference_modes:
-            self._reference_modes[self.camera] = (
-                "runtime" if self._runtime_frame() is not None else "folder"
-            )
-        return self._reference_modes[self.camera]
+        mode = self._reference_modes.get(self.camera)
+        if mode is not None:
+            return mode
+        return self._resolve_reference_mode(self._runtime_frame() is not None)
+
+    def _resolve_reference_mode(self, runtime_available: bool) -> ReferenceMode:
+        return self._reference_modes.setdefault(
+            self.camera, "runtime" if runtime_available else "folder"
+        )
 
     def set_reference_mode(self, mode: ReferenceMode) -> None:
         if self._reading or self._preparing:
@@ -1639,13 +1643,13 @@ class VisionPage(QWidget):
         viewing = not self._reading and not self._preparing
         paths = self._folder_paths.get(self.camera, ())
         index = self._positions.get(self.camera, 0)
-        self.buttons["vision_runtime"].setEnabled(
-            viewing and self._runtime_frame() is not None
-        )
+        runtime_available = self._runtime_frame() is not None
+        reference_mode = self._resolve_reference_mode(runtime_available)
+        self.buttons["vision_runtime"].setEnabled(viewing and runtime_available)
         self.buttons["vision_runtime"].setToolTip(
             text(
                 "reference_runtime_tip"
-                if self._runtime_frame()
+                if runtime_available
                 else "reference_unavailable",
                 self.language,
             )
@@ -1676,7 +1680,7 @@ class VisionPage(QWidget):
             viewing and folder_mode and index + 1 < len(paths)
         )
         self.buttons["roi_refresh"].setEnabled(
-            viewing and self.reference_mode in ("folder", "runtime")
+            viewing and reference_mode in ("folder", "runtime")
         )
         self.buttons["save"].setEnabled(self.editable() and self._has_save_work())
         self.buttons["save"].setToolTip(
@@ -1797,16 +1801,14 @@ class VisionPage(QWidget):
         self._bounds_issue = bounds_issue
         position = (
             f"{index + 1}/{len(paths)}"
-            if paths and self.reference_mode == "folder"
+            if paths and reference_mode == "folder"
             else text("reference_runtime", self.language)
-            if self.reference_mode == "runtime"
+            if reference_mode == "runtime"
             else text(
-                "vision_imported"
-                if self.reference_mode == "import"
-                else "vision_captured",
+                "vision_imported" if reference_mode == "import" else "vision_captured",
                 self.language,
             )
-            if self.reference_mode in ("import", "capture")
+            if reference_mode in ("import", "capture")
             else ""
         )
         info = (
@@ -1822,12 +1824,12 @@ class VisionPage(QWidget):
         )
         preview_hint = (
             text("vision_preview_frame_tip", self.language)
-            if self.frame is not None and self.reference_mode == "capture"
+            if self.frame is not None and reference_mode == "capture"
             else ""
         )
         missing_key = (
             "reference_unavailable"
-            if self.reference_mode == "runtime"
+            if reference_mode == "runtime"
             else "preview_no_reference"
         )
         self.reference.setToolTip(
@@ -1836,9 +1838,9 @@ class VisionPage(QWidget):
             and folder_mode
             and paths
             and index < len(paths)
-            and self.reference_mode == "folder"
+            and reference_mode == "folder"
             else self.frame.source_key or info
-            if self.frame is not None and self.reference_mode == "import"
+            if self.frame is not None and reference_mode == "import"
             else preview_hint
             if preview_hint
             else text(
@@ -1852,10 +1854,10 @@ class VisionPage(QWidget):
                 self.language,
             )
         )
-        key = folder_mode, paths, self.reference_mode
+        key = folder_mode, paths, reference_mode
         chooser = folder_mode and bool(paths)
-        offset = int(self.reference_mode != "folder") if chooser else 0
-        target = index + offset if chooser and self.reference_mode == "folder" else 0
+        offset = int(reference_mode != "folder") if chooser else 0
+        target = index + offset if chooser and reference_mode == "folder" else 0
         if key != self._selector_key:
             self._selector_key = key
             self.reference.clear()

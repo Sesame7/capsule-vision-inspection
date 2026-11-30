@@ -1289,6 +1289,27 @@ def test_folder_navigation_refresh_and_camera_positions(
     assert reopened.reference.currentText().startswith("1/")
 
 
+def test_runtime_button_and_tooltip_share_each_frame_observation(
+    camera_screen: tuple[MainWindow, VisionPage, ControlledEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, workspace, _ = camera_screen
+    frame = workspace.frame
+    assert frame is not None
+    empty = window.bridge.frames.snapshot()
+    snapshots = iter((empty, replace(empty, frames=(frame,))))
+    button = workspace.buttons["vision_runtime"]
+    with monkeypatch.context() as patch:
+        patch.setattr(window.bridge.frames, "snapshot", lambda: next(snapshots))
+        for available, tip in (
+            (False, "reference_unavailable"),
+            (True, "reference_runtime_tip"),
+        ):
+            workspace.refresh()
+            assert button.isEnabled() is available
+            assert button.toolTip() == text(tip, workspace.language)
+
+
 def test_runtime_reference_eligibility_frozen_refresh_and_folder_restore(
     camera_screen: tuple[MainWindow, VisionPage, ControlledEngine],
 ) -> None:

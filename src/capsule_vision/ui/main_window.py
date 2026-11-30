@@ -633,25 +633,14 @@ class MainWindow(QMainWindow):
             self.alarm_page.refresh()
 
     def _records_filter_changed(self) -> None:
-        for page in (
-            self.batches_page,
-            self.ng_capsules,
-            self.history,
-            self.audit_page,
-            self.alarm_page,
-        ):
-            page.scope = self.records_filters.scope
+        scope = self.records_filters.scope
+        for _, page in self.history_tabs.entries:
+            page.scope = scope
         self._history_tab_changed(self.history_tabs.currentIndex())
 
     def _history_tab_changed(self, index: int) -> None:
-        page = (
-            self.batches_page,
-            self.ng_capsules,
-            self.history,
-            self.audit_page,
-            self.alarm_page,
-        )[index]
-        self.history_tabs.place_filters(index, self.records_filters)
+        _, page = self.history_tabs.entries[index]
+        self.history_tabs.place_filters(page, self.records_filters)
         page.refresh()
         self._report_context()
 

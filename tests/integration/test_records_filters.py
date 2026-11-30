@@ -307,19 +307,21 @@ def test_shared_scope_search_tabs_exact_association_and_pager_geometry(
         QTest.keyClick(filters.choices, Qt.Key.Key_Return)
         until(lambda: not filters.popup.isVisible())
         assert filters.scope.batch == batch.uuid
+        pages = (
+            window.batches_page,
+            window.ng_capsules,
+            window.history,
+            window.audit_page,
+            window.alarm_page,
+        )
+        assert all(page.scope == filters.scope for page in pages)
         pager_positions: set[tuple[int, int, int, int]] = set()
-        for index in range(5):
+        for index, page in enumerate(pages):
             window.history_tabs.setCurrentIndex(index)
-            page = (
-                window.batches_page,
-                window.ng_capsules,
-                window.history,
-                window.audit_page,
-                window.alarm_page,
-            )[index]
             until(lambda page=page: page.isVisible())
             qapp.processEvents()
             assert page.scope == filters.scope
+            assert page.filter_bar.indexOf(filters) == 0
             assert filters.batch.isVisible() and filters.batch.text() == "Lot Alpha"
             rect = QRect(
                 page.refresh_button.mapTo(window.history_tabs, QPoint()),

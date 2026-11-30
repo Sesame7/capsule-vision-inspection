@@ -116,11 +116,10 @@ class HistoryReviewWindow(QMainWindow):
 
     @Slot(int)
     def _refresh_tab(self, index: int) -> None:
-        page = (self.batches, self.ng_capsules, self.inspection, self.alarms)[index]
+        _, page = self.tabs.entries[index]
         # An inactive NG tab can still receive labels from its previous scope.
-        self.ng_capsules.scope = self.filters.scope
-        page.scope = self.filters.scope
-        self.tabs.place_filters(index, self.filters)
+        self.ng_capsules.scope = page.scope = self.filters.scope
+        self.tabs.place_filters(page, self.filters)
         page.refresh()
 
     def dispose(self) -> None:

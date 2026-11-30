@@ -52,12 +52,10 @@ class _RecordsTabBar(QTabBar):
             )
 
 
-class RecordsTabs(QTabWidget):
-    def __init__(
-        self, tabs: tuple[tuple[RecordsTab, RecordsPage | HistoryPage], ...]
-    ) -> None:
+class RecordsTabs[Page: RecordsPage | HistoryPage](QTabWidget):
+    def __init__(self, tabs: tuple[tuple[RecordsTab, Page], ...]) -> None:
         super().__init__()
-        self._tabs = tabs
+        self.entries = tabs
         self.setObjectName("historyTabs")
         self.setTabBar(_RecordsTabBar(self))
         self.tabBar().setObjectName("recordTypes")
@@ -65,17 +63,18 @@ class RecordsTabs(QTabWidget):
         self.tabBar().setExpanding(False)
         self.setIconSize(QSize(20, 20))
         self.setElideMode(Qt.TextElideMode.ElideRight)
-        for _, page in tabs:
+        for _, page in self.entries:
             self.addTab(page, "")
 
-    def place_filters(self, index: int, filters: RecordsFilters) -> None:
+    @staticmethod
+    def place_filters(page: RecordsPage | HistoryPage, filters: RecordsFilters) -> None:
         # Reparent the one shared filter bar into the current page's first row.
-        self._tabs[index][1].filter_bar.insertWidget(0, filters)
+        page.filter_bar.insertWidget(0, filters)
         filters.show()
 
     def set_language(self, language: Language) -> None:
         color = theme_colors(self).primary
-        for index, (kind, _) in enumerate(self._tabs):
+        for index, (kind, _) in enumerate(self.entries):
             caption, destination, symbol, icon = _PRESENTATION[kind]
             label = text(caption, language)
             full = text(destination, language)
