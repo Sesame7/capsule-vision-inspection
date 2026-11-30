@@ -122,6 +122,20 @@ def validate_word_range(
     return area
 
 
+def encode_word_write_body(
+    start: int, values: Sequence[int], area: FinsMemoryArea
+) -> bytes:
+    """Check the caller's range before copying, then validate and encode the snapshot."""
+    area = validate_word_range(start, len(values), MAX_WRITE_WORDS, area)
+    words = tuple(values)
+    count = len(words)
+    validate_word_range(start, count, MAX_WRITE_WORDS, area)
+    for value in words:
+        validate_integer("word", value, 0, 65535)
+    header = struct.pack("!BHBH", area.value, start, 0, count)
+    return header + struct.pack(f"!{count}H", *words)
+
+
 def decode_response(
     response: bytes,
     command: bytes,
@@ -237,13 +251,7 @@ class FinsUdpClient:
         area: FinsMemoryArea = FinsMemoryArea.DM,
     ) -> None:
         """Write consecutive unsigned words; timeout never triggers a retry."""
-        area = validate_word_range(start, len(values), MAX_WRITE_WORDS, area)
-        words = tuple(values)
-        validate_word_range(start, len(words), MAX_WRITE_WORDS, area)
-        for value in words:
-            validate_integer("word", value, 0, 65535)
-        body = struct.pack("!BHBH", area.value, start, 0, len(words))
-        body += struct.pack(f"!{len(words)}H", *words)
+        body = encode_word_write_body(start, values, area)
         self._exchange(WRITE_COMMAND, body, 0)
 
     def _exchange(self, command: bytes, body: bytes, expected_bytes: int) -> bytes:

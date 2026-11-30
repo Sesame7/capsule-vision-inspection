@@ -166,6 +166,26 @@ def test_independent_wire_vectors(
     assert connection.closed
 
 
+def test_write_validates_range_before_and_after_freezing() -> None:
+    class GrowingWords(list[int]):
+        def __iter__(self) -> Iterator[int]:
+            self.append(0x1234)
+            return super().__iter__()
+
+    words = GrowingWords([0, 65535])
+    with peer(WRITE_ACK) as (port, requests), client(port) as connection:
+        with pytest.raises(ValueError, match="W word range"):
+            connection.write_words(511, words, area=FinsMemoryArea.W)
+        assert words == [0, 65535]
+
+        with pytest.raises(ValueError, match="W word range"):
+            connection.write_words(510, words, area=FinsMemoryArea.W)
+        assert words == [0, 65535, 0x1234]
+
+        connection.write_words(0x123, GrowingWords([0, 65535]))
+        assert requests == [WRITE_THREE]
+
+
 def test_explicit_routes_are_independent_of_ip() -> None:
     request = bytes.fromhex("80 00 02 07 FE 10 03 64 1F 01 01 01 82 00 64 00 00 01")
     reply = bytes.fromhex("C0 00 02 03 64 1F 07 FE 10 01 01 01 00 00 04 D2")
