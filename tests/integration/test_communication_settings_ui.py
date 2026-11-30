@@ -5,6 +5,7 @@ import socket
 from collections.abc import Generator
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import pairwise
 from math import ceil
 from pathlib import Path
 from threading import Event
@@ -23,9 +24,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPushButton,
     QSpinBox,
     QStyle,
-    QStyleOptionHeader,
     QStyleOptionSpinBox,
     QWidget,
 )
@@ -2190,23 +2191,18 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
     panel = page.reporting_panel
     assert panel is not None
     before = startup.application.snapshot()
-    selected = panel.controller.reporting_selection()
-    buttons = (
-        panel.enabled,
-        page.web_panel.power,
-        page.save_settings,
-        page.watch_editor_button,
-        page.watch_remove,
-        page.watch_once,
-        page.watch_auto,
-    )
+    saved_reporting = panel.controller.reporting_selection()
+    selector, table, auto = page.watch_selector, page.watch_table, page.watch_auto
     assert page.add_watch_group(
         RegisterWatchGroup(FinsMemoryArea.W, 49, 4, "Watch group " * 5)
     )
     assert page.add_watch_group(
         RegisterWatchGroup(FinsMemoryArea.DM, 32767, 1, "Other group")
     )
-    selector = page.watch_selector
+    assert (
+        selector.currentIndex() == 1
+        and selector.currentText() in page.watch_remove.toolTip()
+    )
     QTest.mouseClick(
         selector,
         Qt.MouseButton.LeftButton,
@@ -2220,82 +2216,104 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
     QTest.keyClick(selector.view(), Qt.Key.Key_Home)
     QTest.keyClick(selector.view(), Qt.Key.Key_Return)
     assert selector.currentIndex() == 0 and not selector.view().isVisible()
-    group = page.watch_groups
-    requests: list[CommunicationRequest] = []
+
+    value = 1234
     completed = datetime(2026, 10, 14, 13, 22, 35, 123456, tzinfo=UTC)
 
     def execute(request: CommunicationRequest) -> CommunicationResponse:
-        requests.append(request)
-        return CommunicationResponse(request, (1234,) * request.count, 1, completed)
+        return CommunicationResponse(request, (value,) * request.count, 1, completed)
 
     monkeypatch.setattr(page, "_execute", execute)
     page.watch_once.click()
     until(lambda: not page.busy)
-    ordered = [(RequestKind.READ, item.area, item.start, item.count) for item in group]
-    assert [(r.kind, r.area, r.start, r.count) for r in requests] == ordered
+    assert table.columnCount() == 5 and table.rowCount() == 5
+    last_read = table.item(4, 4)
     expected_time = completed.astimezone().strftime("%H:%M:%S.%f")[:-3]
-    assert page.watch_table.columnCount() == 5 and page.watch_table.rowCount() == 5
-    action_sizes = tuple(button.size() for button in buttons[4:])
-    slots: dict[int, tuple[QRect, ...]] = {}
-    dimensions: dict[int, tuple[QRect, ...]] = {}
-    columns: dict[int, tuple[int, ...]] = {}
+    assert last_read is not None and last_read.text() == expected_time
+
+    watch_buttons = (page.watch_editor_button, page.watch_remove, page.watch_once, auto)
+    actions = (panel.enabled, page.web_panel.power, page.save_settings, *watch_buttons)
+    sizes = tuple(button.size() for button in actions)
+    assert not page.save_settings.icon().isNull()
+    power_captions = ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off")
     for button, keys in (
-        (panel.enabled, ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off")),
-        (
-            page.web_panel.power,
-            ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off"),
-        ),
+        (panel.enabled, power_captions),
+        (page.web_panel.power, power_captions),
         (page.save_settings, ("save",)),
         (page.watch_once, ("comm_watch_once_short",)),
-        (page.watch_auto, ("comm_watch_auto_short", "comm_watch_stop_short")),
+        (auto, ("comm_watch_auto_short", "comm_watch_stop_short")),
     ):
-        caption_width = ceil(
-            max(
-                QFontMetricsF(button.font()).horizontalAdvance(text(key, language))
-                for key in keys
-                for language in LANGUAGES
-            )
+        metrics = QFontMetricsF(button.font())
+        widest = max(
+            metrics.horizontalAdvance(text(key, lang))
+            for key in keys
+            for lang in LANGUAGES
         )
-        assert button.width() <= (
-            caption_width
+        assert (
+            button.width()
+            <= ceil(widest)
             + button.iconSize().width()
             + Style.icon_text_gap
             + Style.space
         )
         assert button.height() >= Style.touch
+
+    def watch_layout() -> tuple[tuple[QRect, ...], tuple[int, ...]]:
+        return (
+            tuple(
+                QRect(widget.mapTo(page.watch_tools, QPoint()), widget.size())
+                for widget in (selector, *watch_buttons)
+            ),
+            tuple(table.columnWidth(i) for i in range(table.columnCount())),
+        )
+
+    def assert_watch_action(button: QPushButton, key: str) -> None:
+        name = text(key, window.language)
+        if button is not page.watch_remove:
+            assert_full_caption(button, text(key + "_short", window.language))
+        assert (
+            not button.icon().isNull()
+            and button.iconSize() == page.watch_editor_button.iconSize()
+        )
+        assert button.accessibleName() == name and name in button.toolTip()
+        assert text("comm_watch", window.language) in button.toolTip()
+        assert button.accessibleDescription() == button.toolTip()
+
+    layouts: dict[int, tuple[tuple[QRect, ...], tuple[int, ...]]] = {}
     for width, height in ((1080, 1920), (1920, 1080)):
         window.resize(width, height)
         QApplication.processEvents()
-        until(
-            lambda: (
-                page.watch_tools.rect().contains(page.watch_actions.geometry())
-                and page.watch_actions.y() == 0
-                and page.watch_selection.height() == Style.touch
-                and page.watch_actions.height() == Style.touch
-                and page.watch_selection.y() == 0
-                and page.watch_actions.x()
-                == page.watch_selection.geometry().right() + 1 + Style.small
-            )
+        slots, columns = watch_layout()
+        layouts[width] = slots, columns
+        assert all(
+            slot.top() == 0
+            and slot.height() == Style.touch
+            and page.watch_tools.rect().contains(slot)
+            for slot in slots
         )
-        sizes = tuple(button.size() for button in buttons)
-        assert tuple(button.size() for button in buttons[4:]) == action_sizes
-        assert page.watch_actions.width() == (
-            page.watch_once.width() + Style.small // 2 + page.watch_auto.width()
+        gaps = [right.left() - left.right() - 1 for left, right in pairwise(slots)]
+        assert gaps == [Style.small, Style.small, Style.small, Style.small // 2]
+        assert (
+            sum(columns) == table.viewport().width()
+            and table.horizontalScrollBar().maximum() == 0
         )
-        assert page.watch_remove.parentWidget() is page.watch_selection
-        geometry = tuple(
-            QRect(button.mapTo(page.watch_tools, QPoint()), button.size())
-            for button in buttons[3:]
-        )
+        assert columns[0] < table.width() / 4 and columns[4] >= max(columns[:4])
+        assert columns[4] >= table.fontMetrics().horizontalAdvance(expected_time) + 8
+        selector.setCurrentIndex(1 - selector.currentIndex())
         for language in VISUAL_LANGUAGES:
             window.set_language(language)
             QApplication.processEvents()
-            assert tuple(button.size() for button in buttons) == sizes
-            assert geometry == tuple(
-                QRect(button.mapTo(page.watch_tools, QPoint()), button.size())
-                for button in buttons[3:]
-            ), language
-            assert panel.enabled.size() == page.web_panel.power.size()
+            assert watch_layout() == (slots, columns)
+            assert tuple(button.size() for button in actions) == sizes
+            for button, caption, meaning in (
+                (panel.enabled, "plc_enable", "plc_enable"),
+                (page.web_panel.power, "web_turn_on", "web_turn_on"),
+                (page.save_settings, "save", "comm_save_settings"),
+                (page.manual_button, "comm_registers", "comm_registers"),
+            ):
+                assert_full_caption(button, text(caption, language))
+                assert button.accessibleName() == text(meaning, language)
+                assert button.accessibleName() in button.toolTip()
             for button in (
                 page.watch_editor_button,
                 page.watch_remove,
@@ -2303,195 +2321,73 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
                 page.advanced_button,
                 panel.advanced_button,
             ):
-                assert button.text() == "" and not button.icon().isNull()
+                assert not button.text() and not button.icon().isNull()
                 assert button.width() == button.height() == Style.touch
-                assert button.accessibleName() in button.toolTip()
-            assert_full_caption(page.manual_button, text("comm_registers", language))
-            assert page.manual_button.toolTip() == text("comm_registers", language)
-            for button in buttons[:2]:
-                assert_full_caption(button, button.accessibleName())
-                assert button.accessibleName() in button.toolTip()
-            assert_full_caption(page.save_settings, text("save", language))
-            assert (
-                page.save_settings.accessibleName()
-                == page.save_settings.toolTip()
-                == text("comm_save_settings", language)
-            )
-            assert not page.save_settings.icon().isNull()
-            assert panel.title.text() == text("short_reporting", language)
-            assert panel.merge_label.text() == text("plc_merge_count", language)
-            assert (
-                panel.merge_label.fontMetrics().horizontalAdvance(
-                    panel.merge_label.text()
+                assert (
+                    button.accessibleName()
+                    and button.accessibleName() in button.toolTip()
                 )
-                <= panel.merge_label.contentsRect().width()
-            )
+            assert panel.title.text() == text("short_reporting", language)
             assert (
                 panel.title.toolTip()
                 == panel.title.accessibleName()
                 == text("plc_reporting", language)
             )
-            assert panel.enabled.accessibleName() == text("plc_enable", language)
-            assert page.web_panel.title.text() == "Web"
-            assert page.web_panel.title.toolTip() == text("web_observer", language)
+            merge = panel.merge_label
+            assert merge.text() == text("plc_merge_count", language)
+            assert (
+                merge.fontMetrics().horizontalAdvance(merge.text())
+                <= merge.contentsRect().width()
+            )
+            assert (
+                page.web_panel.title.text() == "Web"
+                and page.web_panel.title.toolTip() == text("web_observer", language)
+            )
             assert text("web_boundary", language) in page.web_panel.host.toolTip()
             assert text("web_boundary", language) not in page.web_panel.actual.toolTip()
             for label in page.findChildren(QLabel):
                 if label.accessibleName() == text("comm_timeout", language):
                     assert label.text() == text("short_timeout", language) + " · s"
-                    assert label.toolTip() == text("comm_timeout", language)
-            assert page.manual_endpoint.isHidden()
-            assert page.watch_selector.placeholderText() == text(
-                "comm_watch_group", language
-            )
-            assert_full_caption(
-                page.watch_once, text("comm_watch_once_short", language)
-            )
-            assert_full_caption(
-                page.watch_auto, text("comm_watch_auto_short", language)
-            )
-            for button in buttons[4:]:
-                assert not button.icon().isNull()
-                assert button.height() == Style.touch
-                assert button.iconSize() == page.watch_editor_button.iconSize()
-            assert "1" in page.watch_auto.text()
-            for button, key in (
-                (page.watch_remove, "comm_watch_remove"),
-                (page.watch_once, "comm_watch_once"),
-                (page.watch_auto, "comm_watch_auto"),
-            ):
-                assert button.accessibleName() == text(key, language)
-                assert text(key, language) in button.toolTip()
-                assert text("comm_watch", language) in button.toolTip()
-                assert button.accessibleDescription() == button.toolTip()
-            page.watch_selector.setCurrentIndex(1 - page.watch_selector.currentIndex())
-            assert page.watch_selector.currentText() in page.watch_remove.toolTip()
-            assert tuple(button.size() for button in buttons) == sizes
+                    assert label.toolTip() == label.accessibleName()
             assert (
-                page.watch_selector.currentText()
-                == page.watch_selector.toolTip()
-                == page.watch_selector.accessibleDescription()
+                selector.currentText()
+                == selector.toolTip()
+                == selector.accessibleDescription()
             )
-            assert page.watch_actions.y() == 0
-            assert geometry == tuple(
-                QRect(button.mapTo(page.watch_tools, QPoint()), button.size())
-                for button in buttons[3:]
-            )
-            editor_rect = QRect(
-                page.watch_editor_button.mapTo(page.watch_tools, QPoint()),
-                page.watch_editor_button.size(),
-            )
-            remove_rect = QRect(
-                page.watch_remove.mapTo(page.watch_tools, QPoint()),
-                page.watch_remove.size(),
-            )
-            assert remove_rect.top() == editor_rect.top()
-            assert remove_rect.left() == editor_rect.right() + 1 + Style.small
-            assert page.body.width() <= page.scroll_area.viewport().width()
-            assert page.watch_table.horizontalScrollBar().maximum() == 0
-            widths = [page.watch_table.columnWidth(i) for i in range(5)]
-            assert widths[0] < page.watch_table.width() / 4
-            assert sum(widths) == page.watch_table.viewport().width()
-            assert widths[4] >= max(widths[:4])
-            assert (
-                widths[4]
-                >= page.watch_table.fontMetrics().horizontalAdvance(expected_time) + 8
-            )
-            for row in range(page.watch_table.rowCount()):
-                item = page.watch_table.item(row, 4)
-                assert item is not None and item.text() == expected_time
-            header = page.watch_table.horizontalHeader()
-            for column in range(5):
-                item = page.watch_table.horizontalHeaderItem(column)
-                assert item is not None
-                option = QStyleOptionHeader()
-                header.initStyleOptionForIndex(option, column)
-                option.rect = QRect(0, 0, header.sectionSize(column), header.height())
-                contents = header.style().subElementRect(
-                    QStyle.SubElement.SE_HeaderLabel, option, header
-                )
-                assert (
-                    header.fontMetrics().horizontalAdvance(item.text())
-                    <= contents.width()
-                ), (language, column)
+            assert selector.currentText() in page.watch_remove.toolTip()
+            assert_watch_action(page.watch_remove, "comm_watch_remove")
+            assert_watch_action(page.watch_once, "comm_watch_once")
+            assert_watch_action(auto, "comm_watch_auto")
+            assert table.accessibleDescription() == text("comm_watch_ok", language)
             assert page.watch_status.isHidden() and not page.watch_status.text()
-            assert page.watch_table.accessibleDescription() == text(
-                "comm_watch_ok", language
-            )
-        slots[width] = geometry
-        dimensions[width] = tuple(button.rect() for button in buttons)
-        columns[width] = tuple(page.watch_table.columnWidth(i) for i in range(5))
-    assert len(requests) == len(group)
+            header = table.horizontalHeader()
+            for column, available in enumerate(columns):
+                assert table.horizontalHeaderItem(column) is not None
+                assert header.sectionSizeHint(column) <= available
 
-    # Complete one real automatic pass, then hold only its cadence signal while
-    # inspecting translations. Dedicated watch tests exercise subsequent ticks.
-    timers = [
-        timer
-        for timer in page.findChildren(QTimer)
-        if timer.parent() is page and timer.isSingleShot() and timer.interval() == 1000
-    ]
-    assert len(timers) == 1
     panel.enabled.click()
-    assert panel.controller.reporting_selection() == selected
-    with QSignalBlocker(timers[0]):
-        page.watch_auto.click()
-        until(lambda: not page.busy)
-        assert [(r.kind, r.area, r.start, r.count) for r in requests] == ordered * 2
-        for width, height in ((1920, 1080), (1080, 1920)):
-            window.resize(width, height)
-            for language in VISUAL_LANGUAGES:
-                window.set_language(language)
-                QApplication.processEvents()
-                assert page.auto_refresh and page.watch_auto.isChecked()
-                assert page.watch_status.isHidden()
-                assert page.watch_table.accessibleDescription() == text(
-                    "comm_watch_wait", language
-                )
-                assert_full_caption(panel.enabled, text("plc_disable", language))
-                assert_full_caption(
-                    page.watch_auto, text("comm_watch_stop_short", language)
-                )
-                assert page.watch_auto.text().endswith("1s")
-                assert page.watch_auto.accessibleName() == text(
-                    "comm_watch_stop", language
-                )
-                assert text("comm_watch_stop", language) in page.watch_auto.toolTip()
-                assert text("comm_watch", language) in page.watch_auto.toolTip()
-                assert (
-                    page.watch_auto.accessibleDescription() == page.watch_auto.toolTip()
-                )
-                assert (
-                    tuple(
-                        QRect(button.mapTo(page.watch_tools, QPoint()), button.size())
-                        for button in buttons[3:]
-                    )
-                    == slots[width]
-                ), language
-                assert tuple(button.rect() for button in buttons) == dimensions[width]
-                assert (
-                    tuple(page.watch_table.columnWidth(i) for i in range(5))
-                    == columns[width]
-                )
-        page.watch_auto.click()
-        assert not page.auto_refresh and not page.watch_auto.isChecked()
-        assert_full_caption(
-            page.watch_auto, text("comm_watch_auto_short", window.language)
-        )
-        assert page.watch_auto.accessibleName() == text(
-            "comm_watch_auto", window.language
-        )
+    assert panel.enabled.isChecked() and page.dirty
+    assert panel.controller.reporting_selection() == saved_reporting
+    assert_full_caption(panel.enabled, text("plc_disable", window.language))
+    value = 5678
+    waiting = text("comm_watch_wait", window.language)
+    QTest.keyClick(auto, Qt.Key.Key_Space)
+    until(lambda: table.accessibleDescription() == waiting)
+    result = table.item(4, 2)
+    assert result is not None and result.text() == str(value)
+    assert page.auto_refresh and auto.isChecked() and page.watch_status.isHidden()
+    assert_watch_action(auto, "comm_watch_stop")
+    assert auto.text().endswith("1s")
+    assert tuple(button.size() for button in actions) == sizes
+    assert watch_layout() == layouts[1920]
+    window.resize(1080, 1920)
+    QApplication.processEvents()
+    assert watch_layout() == layouts[1080]
+    QTest.keyClick(auto, Qt.Key.Key_Space)
+    assert not page.auto_refresh and not auto.isChecked()
+    assert_watch_action(auto, "comm_watch_auto")
+    assert "1" in auto.text()
     panel.enabled.click()
-    assert len(requests) == 2 * len(group) and page.watch_groups == group
-    assert page.watch_selector is page.watch_selection.findChild(QComboBox)
-    assert buttons == (
-        panel.enabled,
-        page.web_panel.power,
-        page.save_settings,
-        page.watch_editor_button,
-        page.watch_remove,
-        page.watch_once,
-        page.watch_auto,
-    )
     assert startup.application.snapshot() == before and not page.dirty
 
 

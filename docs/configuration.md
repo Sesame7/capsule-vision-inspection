@@ -874,16 +874,14 @@ without changing the file or invalidating Production readiness.
 Restored reporting selection is frozen at the next Production Start, never a
 connection or authorization to transmit at startup/warm-up. Runtime observations,
 ACKs, watches and current counters are not persisted as Communication settings.
-Terminal Production results have separate History storage. Saving does not alter the
-running Web service. The header power action changes saved enablement; a failed
-write prevents runtime action, while failed startup leaves saved enabled distinct
-from actual FAILED. Once the failed service releases its resources, **Turn off**
-can clear saved auto-start. **Retry** uses the loaded saved IPv4 and port while
-preserving the file and network drafts. A running service with different saved
-settings offers Apply changes after Web network drafts are saved or discarded.
-It uses the existing safe restart path. The next process launch restores saved
-enablement. Runtime settings and URL are presented separately from edited/saved
-values.
+Terminal Production results have separate History storage.
+
+Saving Web network settings leaves the running service in place. Web Power
+publishes the enabled flag before requesting a runtime change. A failed write
+prevents that request. A failed startup leaves the saved flag intact and the
+runtime reports FAILED. The next launch restores saved enablement. Connections
+shows the running settings and URL separately from saved and draft values.
+[Web recovery and Apply/Restart controls](communication.md#workspace-controls)
 
 ## MachineLayout
 

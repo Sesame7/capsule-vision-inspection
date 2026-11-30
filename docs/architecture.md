@@ -758,13 +758,13 @@ externally truncated and degenerate geometry remain explicit NG evidence.
 Length is the selected component's vertical pixel-center span in the original
 image. A bounding height of 30 pixels gives 29 px between the top and bottom
 pixel centers. The complete component bounds are retained for the owning view.
-Tune and the offline evaluator draw the endpoints at those Y coordinates and
-the horizontal midpoint of the bounds. Component statistics also reject
-degenerate geometry, including straight single-pixel diagonals.
+Tune draws the endpoints at those Y coordinates and the horizontal midpoint of
+the bounds. Component statistics also reject degenerate geometry, including
+straight single-pixel diagonals.
 
-Production, frozen Recipe tuning and the offline evaluator use the same
-measurement. Each logical view supplies its own valid body evidence. The Size
-judge applies the saved Recipe values using
+Production and frozen Recipe tuning use the same measurement. Each logical
+view supplies its own valid body evidence. The Size judge applies the saved
+Recipe values using
 `abs(length - target_length) <= length_tolerance` for each view.
 
 Color measures independently cropped upper/lower views using pixels with HSV
@@ -1849,9 +1849,10 @@ Normal startup owns a Qt-independent `WebRuntime` control thread and at most one
 Web publisher/serial HTTP pair. Production Stop/Start leaves Web independent.
 Missing communication preferences leave Web and PLC reporting disabled; valid
 saved settings restore independently of camera source mode.
-After failed startup with saved enablement and released service resources,
-Turn off can disable future startup. Retry submits a single Start to the Web
-owner using the loaded saved settings.
+After failed startup, recovery can submit one Start with the loaded saved
+settings when Web is still enabled and the owner has released its resources.
+[Web recovery controls](communication.md#workspace-controls)
+
 On Connections, the Web header power action persists only Web enablement, then starts or
 stops using saved network settings. When the running configuration differs, the
 conditional action restarts Web with enabled saved settings or stops it with a

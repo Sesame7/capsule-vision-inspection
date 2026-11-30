@@ -8,6 +8,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 from tests.support.application import WAIT
 from tests.support.qt import close_window, ensure_test_fonts, until
+from tests.support.recipe_ui import select_production_recipe
 from tests.support.startup import authenticated_startup, close, saved_data
 
 from capsule_vision.application import (
@@ -36,16 +37,6 @@ from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
-from capsule_vision.ui.main_window import MainWindow
-
-
-def select_saved(window: MainWindow) -> None:
-    session = window.editing.session
-    assert session is not None and session.entry is not None
-    window.production_recipes.reload()
-    window.production_recipes.select(
-        window.production_recipes.recipes.findData(session.entry.recipe.recipe_id)
-    )
 
 
 def test_absent_data_opens_five_page_unconfigured_shell(
@@ -136,7 +127,7 @@ def test_saved_apply_language_restart_and_no_production_side_effects(
         assert startup.editor is not None
         startup.editor.save()  # Save alone must not change restored selection.
         assert load_preferences(data.preferences).last_applied_recipe_id == "local"
-        select_saved(window)
+        select_production_recipe(window)
         until(
             lambda: (
                 load_preferences(data.preferences).last_applied_recipe_id == "second"
@@ -191,7 +182,7 @@ def test_unchanged_apply_still_notifies_and_persists_preferences(
         window.editing.applied.connect(applied.append)
         window.bridge.snapshot_changed.connect(snapshots.append)
         monkeypatch.setattr("capsule_vision.ui.bootstrap.save_preferences", persist)
-        select_saved(window)
+        select_production_recipe(window)
         until(lambda: bool(applied) and not window.editing.busy)
         assert startup.application.snapshot() == before
         assert len(snapshots) >= 2 and snapshots[-1] == before
@@ -228,7 +219,7 @@ def test_failed_preparation_never_updates_last_recipe(
         (data.models / "general" / "model.vimosln").write_bytes(
             b"changed after startup"
         )
-        select_saved(window)
+        select_production_recipe(window)
         until(
             lambda: (
                 not window.recipe_page.busy
@@ -262,7 +253,7 @@ def test_no_recipe_fallback_in_widget_and_explicit_selection_can_apply(
         assert window.recipe_page.recipes.currentIndex() == -1
         assert startup.application.snapshot().state is ApplicationState.UNCONFIGURED
         window.recipe_page.recipes.activated.emit(0)
-        select_saved(window)
+        select_production_recipe(window)
         until(
             lambda: load_preferences(data.preferences).last_applied_recipe_id == "local"
         )
@@ -301,7 +292,7 @@ def test_unavailable_folder_is_ready_but_start_preflight_prevents_inference(
         assert window.vision_workspace is not None
         until(lambda: not window.recipe_page.busy)
         assert window.recipe_page.editable()
-        select_saved(window)
+        select_production_recipe(window)
         until(lambda: not window.recipe_page.busy)
         with pytest.raises(ApplicationError, match="missing") as failure:
             startup.application.start().result(WAIT)
@@ -348,7 +339,7 @@ def test_unreliable_preferences_are_never_overwritten_by_ui(
         assert data.preferences.read_bytes() == original
         assert "ConfigurationError" in window.event_label.toolTip()
         if kind in ("invalid_language", "external_change"):
-            select_saved(window)
+            select_production_recipe(window)
             until(lambda: not window.recipe_page.busy)
             assert startup.application.snapshot().state is ApplicationState.READY
             assert data.preferences.read_bytes() == original
@@ -385,7 +376,7 @@ def test_startup_feedback_is_localized_with_details_only_in_tooltip(
         assert window.vision_workspace is not None
         assert startup.editor is not None and startup.editor.camera_sources is not None
         assert not startup.editor.camera_sources.persisted
-        select_saved(window)
+        select_production_recipe(window)
         until(lambda: not window.recipe_page.busy)
         assert startup.application.snapshot().state is ApplicationState.UNCONFIGURED
         assert window.production_recipes.feedback is not None
@@ -406,7 +397,7 @@ def test_bad_unrelated_recipe_is_visible_without_blocking_valid_apply(
     window = create_window(startup, delivery)
     try:
         assert startup.editor is not None and startup.editor.entry is not None
-        select_saved(window)
+        select_production_recipe(window)
         until(lambda: not window.recipe_page.busy)
         assert startup.application.snapshot().state is ApplicationState.READY
         assert "broken.json" in window.recipe_page.status.toolTip()
@@ -492,7 +483,7 @@ def test_source_browsing_and_recipe_apply_do_not_rewrite(
         until(lambda: not window.recipe_page.busy)
         assert data.sources.read_bytes() == original
         window.navigate(1)
-        select_saved(window)
+        select_production_recipe(window)
         until(lambda: not window.recipe_page.busy)
         assert data.sources.read_bytes() == original
         assert startup.application.snapshot().counters == ProductionCounters()
