@@ -55,26 +55,24 @@ class ModelControls(QWidget):
             page.buttons[key] = button
             row.addWidget(button)
 
-    def refresh(self) -> None:
-        page = self.page
+    def refresh(
+        self, *, editable: bool, model_selected: bool, preparation_owned: bool
+    ) -> None:
         available = bool(self.editing.session and self.editing.session.managed_models)
         self.setVisible(available)
-        self.refresh_theme()
-        for key in (
-            "model_import",
-            "model_rename",
-            "model_delete",
-        ):
-            button = page.buttons[key]
-            button.setEnabled(
-                available
-                and page.editable()
-                and not page.labels_loading
-                and not self.editing.bridge.application.preparation_snapshot().owns_resources
-                and self.dialog is None
-                and self.pending is None
-                and (key == "model_import" or page.selected_model() is not None)
-            )
+        enabled = (
+            available
+            and editable
+            and not self.page.labels_loading
+            and not preparation_owned
+            and self.dialog is None
+            and self.pending is None
+        )
+        buttons = self.page.buttons
+        buttons["model_import"].setEnabled(enabled)
+        has_target = enabled and model_selected
+        buttons["model_rename"].setEnabled(has_target)
+        buttons["model_delete"].setEnabled(has_target)
 
     def refresh_theme(self) -> None:
         page = self.page

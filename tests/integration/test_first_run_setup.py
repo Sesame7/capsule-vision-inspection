@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import pytest
 from numpy.typing import NDArray
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -768,6 +769,37 @@ def test_closing_waits_for_import_metadata_and_removes_unpublished_copy(
     assert not page.busy and page.model_controls.pending is None
     assert not data.models.exists() and not tuple(data.root.glob(".model-import-*"))
     assert not engines
+
+
+def test_unchanged_recipe_refresh_preserves_model_action_availability(
+    first_run: tuple[MainWindow, VisionPage, ApplicationData, list[Engine]],
+) -> None:
+    window, *_ = first_run
+    window.navigate(1)
+    page = window.recipe_page
+    until(lambda: not page.busy)
+    buttons = [
+        page.buttons[k] for k in ("model_import", "model_rename", "model_delete")
+    ]
+    assert page.selected_model() is None
+    assert [button.isEnabled() for button in buttons] == [True, False, False]
+    transitions: list[QObject] = []
+
+    class ObserveAvailability(QObject):
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            if event.type() == QEvent.Type.EnabledChange:
+                transitions.append(watched)
+            return False
+
+    observer = ObserveAvailability()
+    for button in buttons:
+        button.installEventFilter(observer)
+    try:
+        page.refresh_state()
+    finally:
+        for button in buttons:
+            button.removeEventFilter(observer)
+    assert not transitions
 
 
 @pytest.mark.parametrize("language", ["en", "ti"])

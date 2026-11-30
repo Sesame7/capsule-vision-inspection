@@ -659,8 +659,10 @@ class RecipeTuning(QWidget):
         self.refresh_state()
         self.evaluate()
 
-    def refresh_state(self) -> None:
-        allowed = self.allowed() and self._close is None
+    def refresh_state(self, *, editable: bool | None = None) -> None:
+        if editable is None:
+            editable = self.allowed()
+        allowed = editable and self._close is None
         self.controls.setEnabled(allowed)
         self.length_slider.setEnabled(
             allowed and self.session.draft.capsule.size.length_tolerance <= 2**31 - 1

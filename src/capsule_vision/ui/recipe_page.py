@@ -63,6 +63,7 @@ from capsule_vision.configuration import (
     ConfigurationIOError,
     ModelDefinition,
     RecipeDefinition,
+    ViMoCheckConfig,
 )
 from capsule_vision.configuration.catalog import RecipeEntry
 from capsule_vision.configuration.drafts import RecipeDraft
@@ -540,7 +541,7 @@ class RecipePage(QWidget):
         return self._closing or self.editing.closing
 
     def selected_model(self) -> ModelDefinition | None:
-        return self._selected_model()
+        return self._selected_model(self._displayed_recipe(self.browsing).model_id)
 
     def _tab_order(self) -> None:
         """Follow the visible card order, including late-arriving label buttons."""
@@ -617,19 +618,22 @@ class RecipePage(QWidget):
     def browsing(self) -> bool:
         return not permits(self.bridge.application, Role.ENGINEER)
 
-    def _displayed_recipe(self) -> RecipeDefinition | RecipeDraft:
-        if self.browsing:
+    def _displayed_recipe(self, browsing: bool) -> RecipeDefinition | RecipeDraft:
+        if browsing:
             return (
                 self._browse_entry.recipe if self._browse_entry else RecipeDraft("", "")
             )
         return self.session.draft if self.session else RecipeDraft("", "")
 
     def editable(self) -> bool:
-        return not self.browsing and self.editing.editable() and not self.closing
+        return self._can_edit(self.browsing)
 
-    def _has_save_work(self) -> bool:
+    def _can_edit(self, browsing: bool) -> bool:
+        return not browsing and self.editing.editable() and not self.closing
+
+    def _has_save_work(self, dirty: bool) -> bool:
         session = self.session
-        return session is not None and (session.entry is None or session.dirty)
+        return session is not None and (session.entry is None or dirty)
 
     def identity_changed(self) -> None:
         self.process_parameters.end_plc_preview()
@@ -785,14 +789,15 @@ class RecipePage(QWidget):
             self.refresh_state()
             return
         self._loading = True
-        session, draft = self.session, self._displayed_recipe()
-        if not self.browsing:
+        session, browsing = self.session, self.browsing
+        draft = self._displayed_recipe(browsing)
+        if not browsing:
             self._browse_entry = session.entry
-        entry = self._browse_entry if self.browsing else session.entry
+        entry = self._browse_entry
         previous_catalog = self.process_parameters.catalog
         self.process_parameters.show_values(
             entry.process_catalog
-            if self.browsing and entry is not None
+            if browsing and entry is not None
             else session.process_catalog,
             {key: str(value) for key, value in draft.process_parameters}
             if isinstance(draft, RecipeDefinition)
@@ -830,7 +835,7 @@ class RecipePage(QWidget):
             )
         )
         self._loading = False
-        if self.preview is not None and not self.browsing:
+        if self.preview is not None and not browsing:
             self.preview.show_settings()
         self.refresh_state()
         self.setup_changed.emit()
@@ -955,15 +960,23 @@ class RecipePage(QWidget):
 
     def refresh_state(self) -> None:
         session, language = self.session, self.language
-        allowed = self.editable()
+        browsing = self.browsing
+        allowed = self._can_edit(browsing)
+        recipe = self._displayed_recipe(browsing)
+        model = self._selected_model(recipe.model_id)
+        preparation = self.bridge.application.preparation_snapshot()
+        preparation_owned = preparation.owns_resources
+        busy, closing = self.busy, self.closing
+        idle = not busy and not closing
+        dirty = not busy and not browsing and session is not None and session.dirty
         self.process_parameters.set_plc_available(
             self._process_reader is not None
             and session is not None
-            and not self.closing
-            and permits(self.bridge.application, Role.ENGINEER)
+            and not closing
+            and not browsing
         )
         self.process_parameters.set_editable(allowed)
-        self.archive_directory.setEnabled(allowed or self.browsing)
+        self.archive_directory.setEnabled(allowed or browsing)
         self.archive_directory.setReadOnly(not allowed)
         self.archive_directory.setToolTip(
             self.archive_directory.text() or text("archive_directory", language)
@@ -971,7 +984,7 @@ class RecipePage(QWidget):
         for check in self.archive_checks.values():
             check.setEnabled(allowed)
         if self.preview is not None:
-            self.preview.refresh_state()
+            self.preview.refresh_state(editable=allowed)
         for mode in ("size", "color"):
             check = self.capsule_enabled[mode]
             caption = text(mode, language)
@@ -980,7 +993,7 @@ class RecipePage(QWidget):
             check.setToolTip(check.accessibleName())
             check.setEnabled(allowed)
             if session is not None:
-                settings = self._displayed_recipe().capsule
+                settings = recipe.capsule
                 check.blockSignals(True)
                 check.setChecked(
                     settings.size.enabled if mode == "size" else settings.color.enabled
@@ -995,70 +1008,69 @@ class RecipePage(QWidget):
                 self.expand_tuning[mode].setAccessibleDescription(
                     caption + " · " + summary
                 )
+        can_tune = (
+            session is not None
+            and idle
+            and not browsing
+            and not session.machine_editor.dirty
+            and session.machine_editor.persisted
+        )
         for mode, button in self.expand_tuning.items():
-            button.setEnabled(
-                session is not None
-                and not self.browsing
-                and not self.busy
-                and not self.closing
-                and not session.machine_editor.dirty
-                and session.machine_editor.persisted
-            )
+            button.setEnabled(can_tune)
             button.setChecked(self.preview is not None and self.preview.mode == mode)
         self.refresh_theme()
-        self._present_model()
+        self._present_cache_status(self._matching_cache_preparation(model, preparation))
+        self._present_model(model, recipe.defaults.vimo, editable=allowed)
         for line in self.metadata.values():
-            line.setEnabled(allowed or self.browsing)
+            line.setEnabled(allowed or browsing)
             line.setReadOnly(not allowed)
         self.model.setEnabled(allowed and self.model.count() > 1)
-        self.recipes.setEnabled(
-            session is not None and not self.busy and not self.closing
+        can_select_recipe = session is not None and idle
+        self.recipes.setEnabled(can_select_recipe)
+        self.buttons["reload"].setEnabled(can_select_recipe)
+        self.buttons["new_recipe"].setEnabled(allowed)
+        self.buttons["archive_browse"].setEnabled(allowed)
+        self.buttons["archive_open"].setEnabled(
+            bool(self.archive_directory.text()) if browsing else allowed
+        )
+        self.buttons["save"].setEnabled(allowed and self._has_save_work(dirty))
+        self.buttons["recipe_discard"].setEnabled(allowed and dirty)
+        self.buttons["delete_recipe"].setEnabled(
+            allowed
+            and session is not None
+            and session.entry is not None
+            and session.entry.recipe.recipe_id not in self._protected_recipes()
+        )
+        self.buttons["duplicate_recipe"].setEnabled(
+            allowed and bool(recipe.display_name)
+        )
+        self.buttons["cache_prepare"].setEnabled(
+            allowed
+            and model is not None
+            and not self.bridge.closing
+            and not preparation_owned
+        )
+        self.model_controls.refresh(
+            editable=allowed,
+            model_selected=model is not None,
+            preparation_owned=preparation_owned,
         )
         for key, button in self.buttons.items():
-            enabled = allowed
-            if key == "archive_open" and self.browsing:
-                enabled = bool(self.archive_directory.text())
-            if key == "reload":
-                enabled = session is not None and not self.busy and not self.closing
-            elif key == "save":
-                enabled = allowed and self._has_save_work()
-            elif key == "recipe_discard":
-                enabled = allowed and session is not None and session.dirty
-            elif key == "delete_recipe":
-                enabled = (
-                    allowed
-                    and session is not None
-                    and session.entry is not None
-                    and session.entry.recipe.recipe_id not in self._protected_recipes()
-                )
-            elif key == "duplicate_recipe":
-                enabled = (
-                    allowed and session is not None and bool(session.draft.display_name)
-                )
-            elif key == "cache_prepare":
-                enabled = (
-                    allowed
-                    and self._selected_model() is not None
-                    and not self.bridge.closing
-                    and not self.bridge.application.preparation_snapshot().owns_resources
-                )
-            button.setEnabled(enabled)
             if key not in ("reload", "archive_open"):
                 button.setToolTip(
-                    text("permission_engineer" if self.browsing else key, language)
+                    text("permission_engineer" if browsing else key, language)
                 )
-        self.model_controls.refresh()
         state = (
             "identity_working"
-            if self.busy
+            if busy
             else "no_catalog"
             if session is None
             else "saved"
-            if self.browsing and self._browse_entry is not None
+            if browsing and self._browse_entry is not None
             else "select_saved_recipe"
-            if self.browsing
+            if browsing
             else "unsaved"
-            if session.dirty
+            if dirty
             else "saved"
             if session.entry
             else "new_draft"
@@ -1207,8 +1219,7 @@ class RecipePage(QWidget):
 
         self._confirm_recipe_action("delete_recipe", lambda: self.leave_preview(delete))
 
-    def _selected_model(self) -> ModelDefinition | None:
-        model_id = self._displayed_recipe().model_id
+    def _selected_model(self, model_id: str | None) -> ModelDefinition | None:
         if self.session is None or model_id is None:
             return None
         try:
@@ -1220,9 +1231,10 @@ class RecipePage(QWidget):
     def labels_loading(self) -> bool:
         return self._labels_thread is not None
 
-    def _matching_cache_preparation(self) -> ModelPreparationSnapshot | None:
-        preparation = self.bridge.application.preparation_snapshot()
-        requested = self._cache_request()
+    def _matching_cache_preparation(
+        self, model: ModelDefinition | None, preparation: ModelPreparationSnapshot
+    ) -> ModelPreparationSnapshot | None:
+        requested = self._cache_request(model)
         if (
             requested is not None
             and preparation.request is not None
@@ -1241,7 +1253,9 @@ class RecipePage(QWidget):
         """Return matching failure details for engineering, or empty text for the caption."""
         if self.browsing:
             return None
-        preparation = self._matching_cache_preparation()
+        preparation = self._matching_cache_preparation(
+            self.selected_model(), self.bridge.application.preparation_snapshot()
+        )
         if preparation is None or preparation.state is not ModelPreparationState.FAILED:
             return None
         issue = preparation.issue
@@ -1253,8 +1267,9 @@ class RecipePage(QWidget):
             else ""
         )
 
-    def _present_cache_status(self) -> None:
-        preparation = self._matching_cache_preparation()
+    def _present_cache_status(
+        self, preparation: ModelPreparationSnapshot | None
+    ) -> None:
         state = preparation.state if preparation else ModelPreparationState.UNKNOWN
         key = {
             ModelPreparationState.UNKNOWN: "unknown",
@@ -1277,9 +1292,9 @@ class RecipePage(QWidget):
         )
         self.cache_status.setPixmap(icon.pixmap(Style.icon, Style.icon))
 
-    def _present_model(self) -> None:
-        model = self._selected_model()
-        self._present_cache_status()
+    def _present_model(
+        self, model: ModelDefinition | None, vimo: ViMoCheckConfig, *, editable: bool
+    ) -> None:
         tooltip = (
             f"{model.display_name}\nID: {model.model_id}\n{text('configured_hash', self.language)}: {model.expected_sha256}"
             if model
@@ -1292,7 +1307,6 @@ class RecipePage(QWidget):
             self._labels_error = ""
             if self.isVisible() and not self.closing:
                 QTimer.singleShot(0, self._ensure_model_labels)
-        vimo = self._displayed_recipe().defaults.vimo
         disabled = vimo.disabled_labels
         area_title = text("recipe_min_mask_area", self.language) + " (px²)"
         retained = tuple(label for label in disabled if label not in self.label_checks)
@@ -1309,24 +1323,26 @@ class RecipePage(QWidget):
         if other_areas:
             hint += "\n" + area_title + " · " + ", ".join(other_areas)
         self.label_choices.setToolTip(hint)
-        editable = self.editable() and model == self._labels_model
+        labels_editable = editable and model == self._labels_model
         for label, check in self.label_checks.items():
             check.blockSignals(True)
             check.setChecked(label not in disabled)
             check.blockSignals(False)
-            check.setEnabled(editable)
+            check.setEnabled(labels_editable)
             check.setToolTip(text("recipe_default_label", self.language) + " " + label)
             field = self.area_fields[label]
             minimum = vimo.minimum_areas.get(label, 0)
-            value = str(minimum) if minimum or not editable else ""
+            value = str(minimum) if minimum or not labels_editable else ""
             if field.text() != value:
                 field.setText(value)
-            field.setReadOnly(not editable)
+            field.setReadOnly(not labels_editable)
             field.setAccessibleName(f"{label} · {area_title}")
             field.setToolTip(f"{field.accessibleName()} · {minimum}")
 
-    def _cache_request(self) -> ModelPreparationRequest | None:
-        model, session = self._selected_model(), self.session
+    def _cache_request(
+        self, model: ModelDefinition | None
+    ) -> ModelPreparationRequest | None:
+        session = self.session
         if model is None or session is None:
             return None
         path = Path(model.model_path)
@@ -1342,7 +1358,7 @@ class RecipePage(QWidget):
         )
 
     def prepare_model_cache(self) -> None:
-        request = self._cache_request()
+        request = self._cache_request(self.selected_model())
         if request is None or not self.editable() or self.bridge.closing:
             return
         try:
@@ -1367,7 +1383,7 @@ class RecipePage(QWidget):
         self.label_choices.hide()
 
     def _ensure_model_labels(self) -> None:
-        model, session = self._selected_model(), self.session
+        model, session = self.selected_model(), self.session
         if (
             model is None
             or session is None
@@ -1421,7 +1437,7 @@ class RecipePage(QWidget):
         self._monitor.stop()
         if self.closing:
             self._clear_label_choices()
-        elif model is not None and model == self._selected_model():
+        elif model is not None and model == self.selected_model():
             self._labels_model = model
             rows = cast(tuple[object, ...], value) if isinstance(value, tuple) else ()
             labels = tuple(label for label in rows if isinstance(label, str))
@@ -1475,7 +1491,7 @@ class RecipePage(QWidget):
         if (
             session is not None
             and self.editable()
-            and self._labels_model == self._selected_model()
+            and self._labels_model == self.selected_model()
             and label in self.label_checks
         ):
             try:
@@ -1589,7 +1605,7 @@ class RecipePage(QWidget):
     ) -> None:
         if not self.editable() or self.session is None:
             return
-        changed = self._has_save_work()
+        changed = self._has_save_work(self.session.dirty)
 
         def finished(_: object, error: BaseException | None) -> None:
             if error is not None:
