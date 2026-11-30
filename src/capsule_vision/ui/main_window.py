@@ -62,7 +62,7 @@ from capsule_vision.application.production_application import (
 )
 from capsule_vision.application.report_scope import ReportRequest
 from capsule_vision.application.source_control import SourceControlState
-from capsule_vision.communication.reporting import ReportOutcome
+from capsule_vision.communication.reporting import ReportingSnapshot, ReportOutcome
 from capsule_vision.display import DisplayFrame, DisplaySnapshot
 from capsule_vision.inspection import CameraId
 from capsule_vision.inspection.production import (
@@ -210,8 +210,7 @@ class MainWindow(QMainWindow):
         self.language: Language = language
         self.theme: Theme = "dark"
         self._service_presentation: tuple[object, ...] | None = None
-        self._reporting_issue: tuple[str, str] | None = None
-        self._web_issue: tuple[str, str] | None = None
+        self._last_service_issues: tuple[tuple[str, str], ...] = ()
         self._operation_presentation: tuple[object, ...] | None = None
         self._displayed_actions: dict[str, str | None] = {}
         self.configuration_issue = configuration_issue
@@ -512,8 +511,8 @@ class MainWindow(QMainWindow):
         bridge.command_failed.connect(self._command_failed)
         bridge.command_finished.connect(self._command_finished)
         bridge.shutdown_finished.connect(self._shutdown_finished)
-        bridge.reporting_changed.connect(self._render_services)
-        bridge.timer.timeout.connect(self._render_services)
+        bridge.reporting_changed.connect(self._refresh_status)
+        bridge.timer.timeout.connect(self._refresh_status)
         application = QApplication.instance()
         if application is not None:
             application.installEventFilter(self)
@@ -1472,10 +1471,10 @@ class MainWindow(QMainWindow):
             f"{self.metrics['processing'][1].text()}: {duration}"
         )
         self._arrange_metrics()
-        self._render_status()
+        self._refresh_status(refresh_feedback=True)
         self._render_cards()
 
-    def _render_status(self) -> None:
+    def _render_status(self, service_issues: tuple[tuple[str, str], ...]) -> None:
         colors = theme_colors(self)
         snapshot, language = self.snapshot, self.language
         page = self.pages.currentIndex()
@@ -1640,9 +1639,8 @@ class MainWindow(QMainWindow):
         if archive_issue and not (warning or fault or self._closing):
             message, detail = archive_caption, archive_issue
             warning = True
-        service_issue = self._reporting_issue or self._web_issue
-        if not (warning or fault or self._closing) and service_issue is not None:
-            message, detail = service_issue
+        if not (warning or fault or self._closing) and service_issues:
+            message, detail = service_issues[0]
             warning = True
         if (
             page == 3
@@ -1677,8 +1675,8 @@ class MainWindow(QMainWindow):
         )
         service_details = (
             "\n".join(part for part in issue if part)
-            for issue in (self._reporting_issue, self._web_issue)
-            if issue is not None and issue[0] != message and not self._closing
+            for issue in service_issues
+            if issue[0] != message and not self._closing
         )
         archive_detail = (
             f"{archive_caption}\n{archive_issue}"
@@ -1726,13 +1724,49 @@ class MainWindow(QMainWindow):
             )
             self.event_icon.setPixmap(icon.pixmap(Style.icon, Style.icon))
         self._render_status_text()
-        self._render_services()
 
     def bind_web_runtime(self, runtime: WebRuntime) -> None:
         self.communication.bind_web_runtime(runtime)
-        self._render_services()
+        self._refresh_status()
 
-    def _render_services(self) -> None:
+    @Slot()
+    def _refresh_status(self, *, refresh_feedback: bool = False) -> None:
+        report = self.bridge.reporting_snapshot
+        issues: list[tuple[str, str]] = []
+        report_detail = ""
+        if report:
+            outcome = report.last_outcome
+            issue = report.failure_issue or report.cleanup_issue
+            failed = outcome and outcome.outcome in (
+                ReportOutcome.FAILED,
+                ReportOutcome.REJECTED,
+            )
+            if issue is None and outcome and failed:
+                issue = outcome.issue
+            report_detail = report.phase_issue or (
+                f"{issue.exception_type}: {issue.message}" if issue else ""
+            )
+            if report_detail or failed:
+                issues.append((text("plc_report_failed", self.language), report_detail))
+        runtime = self.communication.web_panel.runtime
+        observed = runtime.snapshot() if runtime else None
+        if observed and (observed.error or observed.state is WebState.FAILED):
+            key = (
+                "web_restart_restored"
+                if observed.restored and observed.state is WebState.RUNNING
+                else "web_failed"
+            )
+            issues.append((text(key, self.language), observed.error))
+
+        service_issues = tuple(issues)
+        if refresh_feedback or service_issues != self._last_service_issues:
+            self._last_service_issues = service_issues
+            self._render_status(service_issues)
+        self._render_services(report, report_detail)
+
+    def _render_services(
+        self, report: ReportingSnapshot | None, report_detail: str
+    ) -> None:
         bar, colors = self.event_frame, theme_colors(self)
         bar.refresh_icons(self.language)
         for widget in (bar.state, bar.plc, bar.plc_icon):
@@ -1743,7 +1777,6 @@ class MainWindow(QMainWindow):
             if self.bridge.reporting
             else None
         )
-        report = self.bridge.reporting_snapshot
         settings = (
             self.bridge.application.reporting_for_generation(report.generation)
             if report
@@ -1759,42 +1792,9 @@ class MainWindow(QMainWindow):
             else "—"
         )
         plc = f"{register} · {acknowledged.sequence if acknowledged and acknowledged.sequence is not None else '—'}"
-        reporting_issue = None
-        report_detail = ""
-        if report:
-            outcome = report.last_outcome
-            issue = report.failure_issue or report.cleanup_issue
-            failed = outcome and outcome.outcome in (
-                ReportOutcome.FAILED,
-                ReportOutcome.REJECTED,
-            )
-            if issue is None and outcome and failed:
-                issue = outcome.issue
-            report_detail = report.phase_issue or (
-                f"{issue.exception_type}: {issue.message}" if issue else ""
-            )
-            if report_detail or failed:
-                reporting_issue = (
-                    text("plc_report_failed", self.language),
-                    report_detail,
-                )
-        runtime = self.communication.web_panel.runtime
-        observed = runtime.snapshot() if runtime else None
         self.communication.web_panel.refresh()
-        web_issue = None
-        if observed and (observed.error or observed.state is WebState.FAILED):
-            key = (
-                "web_restart_restored"
-                if observed.restored and observed.state is WebState.RUNNING
-                else "web_failed"
-            )
-            web_issue = (text(key, self.language), observed.error)
         alarms = self.bridge.application.alarm_snapshot()
         self.communication.update_alarm_snapshot(alarms)
-        if (reporting_issue, web_issue) != (self._reporting_issue, self._web_issue):
-            self._reporting_issue, self._web_issue = reporting_issue, web_issue
-            self._render_status()
-            return
         state_text = self.state_label.text()
         state = self.snapshot.state
         compact_fault = (

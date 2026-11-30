@@ -1604,7 +1604,10 @@ longest captions at the expense of feedback. Longer source observations elide wi
 full accessible text; the event/error group receives all remaining horizontal
 space. The event tooltip and accessible description retain actionable details,
 including unresolved configuration, service and archive issues alongside
-higher-priority feedback. Routine preparation does not hide these issues.
+higher-priority feedback. Reporting and Web issues update independently of
+Application state. When a higher-priority message clears, the strip immediately
+shows the next applicable message, if any. Routine preparation does not hide
+these issues.
 On Inspect, the player header names the Application fault and the status strip
 keeps the fault icon in its reserved slot. Other pages show the state caption
 beside that icon. The feedback area names the observed failure, such as

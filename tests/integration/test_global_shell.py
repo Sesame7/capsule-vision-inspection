@@ -4,7 +4,7 @@ from dataclasses import replace
 from threading import Event
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QFont, QPalette, QScreen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -322,6 +322,38 @@ def test_web_runtime_status_is_compact_and_keeps_details_and_global_errors(
             assert not window.event_label.toolTip()
             assert set(window.findChildren(QTimer)) == set(timers)
     finally:
+        runtime.request_close()
+        assert runtime.join(2)
+
+
+def test_command_completion_shows_current_service_failure_without_clearing_feedback(
+    screen: tuple[MainWindow, FakeSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = screen
+    label = window.event_label
+    changes: list[str] = []
+
+    class TooltipChanges(QObject):
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            if event.type() == QEvent.Type.ToolTipChange:
+                changes.append(label.toolTip())
+            return False
+
+    observer = TooltipChanges()
+    runtime = WebRuntime(lambda _: pytest.fail("Unexpected Web startup"))
+    try:
+        window.bind_web_runtime(runtime)
+        window.bridge.command_failed.emit("stop", TimeoutError())
+        assert "TimeoutError" in label.toolTip()
+        # Web failed between the last poll and completion of the Stop command.
+        failed = WebRuntimeSnapshot(state=WebState.FAILED, error="bind failed")
+        monkeypatch.setattr(runtime, "snapshot", lambda: failed)
+        label.installEventFilter(observer)
+        window.bridge.command_finished.emit("stop")
+        assert label.accessibleName() == text("web_failed", window.language)
+        assert changes == [f"{label.accessibleName()}\nbind failed"]
+    finally:
+        label.removeEventFilter(observer)
         runtime.request_close()
         assert runtime.join(2)
 
