@@ -1325,9 +1325,14 @@ Tab order follows the displayed sections, including asynchronously loaded labels
 and fields rebuilt by an explicit catalog reload. Archive OK/NG/ERROR/EMPTY
 buttons remain independent multi-selections in the compact archive row.
 Opening Recipe reads the selected segmentation module's complete
-`ModuleInfo.features` catalog through the inference adapter, off Qt dispatch. One
-bounded metadata job and one current catalog are owned by the page; stale results
-cannot populate another model. Metadata IO does not occupy preparation or gate
+`ModuleInfo.features` catalog through the inference adapter, off Qt dispatch.
+Changing the selected Model or its registry definition clears the old label
+controls immediately. Selection changes within one Qt event-loop turn share a
+single pending read. After a busy editor or an earlier reader settles, the
+visible page reads the latest selection. Returning to the same Model can reuse
+its in-flight read. The page owns one metadata worker and publishes a catalog
+only when the request's Model definition still matches the displayed selection.
+Metadata IO does not occupy preparation or gate
 Start; Close observes actual job termination before detaching delivery. It
 hash-checks a memory snapshot before SDK metadata loading; no inference module,
 pipeline or cache is created. Missing/invalid metadata reports an error without

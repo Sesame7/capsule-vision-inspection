@@ -223,6 +223,7 @@ class RecipePage(QWidget):
         self._dialog: QDialog | None = None
         self._labels_model: ModelDefinition | None = None
         self._labels_read_model: ModelDefinition | None = None
+        self._labels_pending = False
         self._labels_thread: Thread | None = None
         self._labels_completion: tuple[object, object] | None = None
         self._labels_error = ""
@@ -240,6 +241,10 @@ class RecipePage(QWidget):
         self._monitor = QTimer(self)
         self._monitor.setInterval(20)
         self._monitor.timeout.connect(self._finish_label_read)
+        self._label_start = QTimer(self)
+        self._label_start.setSingleShot(True)
+        self._label_start.timeout.connect(self._ensure_model_labels)
+        self._label_start.timeout.connect(self.refresh_state)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -517,7 +522,7 @@ class RecipePage(QWidget):
         self.buttons["delete_recipe"].clicked.connect(self.request_delete)
         self.buttons["recipe_discard"].clicked.connect(self.request_discard)
         primary.clicked.connect(lambda: self.save())
-        editing.changed.connect(self.refresh_state)
+        editing.changed.connect(self._editing_changed)
         bridge.snapshot_changed.connect(self.refresh_state)
         bridge.source_connection_changed.connect(self.refresh_state)
         bridge.model_preparation_changed.connect(self.refresh_state)
@@ -719,11 +724,9 @@ class RecipePage(QWidget):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        if not self.labels_loading:
-            self._labels_model = (
-                None  # Re-entry reads the artifact, never a timer loop.
-            )
-        self._ensure_model_labels()
+        if self._labels_model is not None:
+            self._clear_label_choices()
+        self._reconcile_model_labels(self.selected_model(), defer=False)
 
     def reload(self) -> None:
         if self.session is None:
@@ -781,7 +784,7 @@ class RecipePage(QWidget):
         self.recipes.clear()
         self.recipes.addItems([e.recipe.display_name for e in self._entries])
         if self._labels_error:
-            self._labels_model = None  # Explicit reload retries a failed metadata read.
+            self._clear_label_choices()
         self.show_draft()
 
     def show_draft(self) -> None:
@@ -791,6 +794,7 @@ class RecipePage(QWidget):
         self._loading = True
         session, browsing = self.session, self.browsing
         draft = self._displayed_recipe(browsing)
+        self._reconcile_model_labels(self._selected_model(draft.model_id))
         if not browsing:
             self._browse_entry = session.entry
         entry = self._browse_entry
@@ -951,11 +955,19 @@ class RecipePage(QWidget):
             and index >= 0
         ):
             self.session.draft.model_id = self._model_ids[index]
+            self._reconcile_model_labels(
+                self._selected_model(self.session.draft.model_id)
+            )
             self.changed()
 
     def changed(self) -> None:
         self.setup_changed.emit()
         self._error = self._feedback = ""
+        self.refresh_state()
+
+    def _editing_changed(self) -> None:
+        if self._labels_pending and not self.busy and not self._label_start.isActive():
+            self._ensure_model_labels()
         self.refresh_state()
 
     def refresh_state(self) -> None:
@@ -1302,11 +1314,6 @@ class RecipePage(QWidget):
         )
         self.model.setToolTip(tooltip)
         self.model.setAccessibleDescription(tooltip)
-        if model != self._labels_model:
-            self._clear_label_choices()
-            self._labels_error = ""
-            if self.isVisible() and not self.closing:
-                QTimer.singleShot(0, self._ensure_model_labels)
         disabled = vimo.disabled_labels
         area_title = text("recipe_min_mask_area", self.language) + " (px²)"
         retained = tuple(label for label in disabled if label not in self.label_checks)
@@ -1372,6 +1379,7 @@ class RecipePage(QWidget):
 
     def _clear_label_choices(self) -> None:
         self._labels_model = None
+        self._labels_error = ""
         # The first item is the shared caption. Only the label/input pairs change.
         while (item := self._label_flow.takeAt(1)) is not None:
             widget = item.widget()
@@ -1382,22 +1390,39 @@ class RecipePage(QWidget):
         self.area_fields.clear()
         self.label_choices.hide()
 
-    def _ensure_model_labels(self) -> None:
-        model, session = self.selected_model(), self.session
+    def _reconcile_model_labels(
+        self, model: ModelDefinition | None, *, defer: bool = True
+    ) -> None:
+        if self._labels_model is not None and model != self._labels_model:
+            self._clear_label_choices()
+        # A matching completed or in-flight read already serves this selection.
+        self._labels_pending = model is not None and model not in (
+            self._labels_model,
+            self._labels_read_model,
+        )
+        if self._labels_pending:
+            self._ensure_model_labels(defer=defer)
+        else:
+            self._label_start.stop()
+
+    def _ensure_model_labels(self, *, defer: bool = False) -> None:
         if (
-            model is None
-            or session is None
+            not self._labels_pending
             or self.closing
             or not self.isVisible()
             or self.labels_loading
             or self.busy
-            or self._labels_model == model
         ):
             return
-        self._labels_error = ""
-        self._clear_label_choices()
-        self._labels_model = model
-        # The request identity survives display invalidation until its owner exits.
+        if defer:
+            if not self._label_start.isActive():
+                self._label_start.start(0)
+            return
+        self._label_start.stop()
+        self._labels_pending = False
+        model, session = self.selected_model(), self.session
+        if model is None or session is None:
+            return
         self._labels_read_model = model
         path = Path(model.model_path)
         if not path.is_absolute():
@@ -1435,14 +1460,15 @@ class RecipePage(QWidget):
         value, error = self._labels_completion
         self._labels_completion = None
         self._monitor.stop()
+        selected = self.selected_model()
         if self.closing:
             self._clear_label_choices()
-        elif model is not None and model == self.selected_model():
+        elif model is not None and model == selected:
             self._labels_model = model
             rows = cast(tuple[object, ...], value) if isinstance(value, tuple) else ()
             labels = tuple(label for label in rows if isinstance(label, str))
             if isinstance(error, BaseException):
-                self._labels_error = str(error)
+                self._labels_error = str(error) or type(error).__name__
             elif (
                 not labels
                 or len(labels) != len(rows)
@@ -1483,6 +1509,7 @@ class RecipePage(QWidget):
                     field.textEdited.connect(edited)
                 self.label_choices.show()
                 self._tab_order()
+        self._reconcile_model_labels(selected, defer=False)
         self.refresh_state()
         self._continue_after_labels()
 
@@ -1661,7 +1688,7 @@ class RecipePage(QWidget):
             assert self.session is not None
             try:
                 self.session.load(entry)
-                self.changed()
+                self._error = self._feedback = ""
             except ConfigurationError as exc:
                 self._report_error(exc)
             self.show_draft()
@@ -1697,6 +1724,7 @@ class RecipePage(QWidget):
                 self.show_draft()
                 action()
             else:
+                self._ensure_model_labels()
                 self.refresh_state()
 
         self.confirm_dirty(decided)
@@ -1794,7 +1822,7 @@ class RecipePage(QWidget):
                 )
                 session.new()  # Guard resolved previous unsaved changes.
                 session.draft = RecipeDraft.from_recipe(recipe)
-                self.changed()
+                self._error = self._feedback = ""
                 self.show_draft()
                 dialog.accept()
             except (ConfigurationError, ValueError) as exc:
@@ -1833,6 +1861,7 @@ class RecipePage(QWidget):
 
     def settle(self, final: Callable[[], None]) -> None:
         """Settle only Recipe-owned metadata, Model dialogs/imports and Preview."""
+        self._label_start.stop()
         self.process_parameters.end_plc_preview()
         if self.model_controls.close_pending(lambda: self.settle(final)):
             return
@@ -1856,4 +1885,5 @@ class RecipePage(QWidget):
         ):
             raise RuntimeError("Recipe owners must settle before disposal")
         self._closing = True
+        self._label_start.stop()
         self._delivery.detach()

@@ -2,7 +2,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from math import ceil
 from pathlib import Path
-from threading import Event, get_ident
+from threading import Event, Thread, get_ident
+from unittest.mock import patch
 
 import pytest
 from PySide6.QtCore import QPoint, Qt, QTimer
@@ -1230,7 +1231,9 @@ def test_model_labels_in_flight_follow_latest_selection(
     session.draft.defaults = replace(
         session.draft.defaults,
         vimo=replace(
-            session.draft.defaults.vimo, disabled_labels=("Excluded", "Retired")
+            session.draft.defaults.vimo,
+            disabled_labels=("Excluded", "Retired"),
+            minimum_areas={"Excluded": 91, "Retired": 420},
         ),
     )
     page.show_draft()
@@ -1283,6 +1286,7 @@ def test_model_labels_in_flight_follow_latest_selection(
             else ["2"]
         )
         assert not page.label_checks["Excluded"].isChecked()
+        assert page.area_fields["Excluded"].text() == "91"
         assert page.label_checks[expected[1]].isChecked()
         assert session.draft.to_recipe() == replace(
             before, model_id=session.draft.model_id
@@ -1338,6 +1342,128 @@ def test_label_catalog_failure_or_stale_model_keeps_draft(
     assert page.labels["recipe_min_area"].isVisible() == bool(page.area_fields)
     assert session.draft.defaults == before.defaults
     assert window.bridge.application.snapshot().active is None
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_pending_registry_metadata_follows_editor_settlement_and_visibility(
+    configured_screen: Screen, monkeypatch: pytest.MonkeyPatch, hidden: bool
+) -> None:
+    window, session, _ = configured_screen
+    page = window.recipe_page
+    original = page.selected_model()
+    assert original is not None and page.label_checks
+    calls: list[str] = []
+
+    def metadata(
+        path: Path, *, module_id: str, expected_sha256: str
+    ) -> tuple[str, ...]:
+        assert (path, expected_sha256) == (
+            session.base_directory / original.model_path,
+            original.expected_sha256,
+        )
+        calls.append(module_id)
+        return ("Latest",)
+
+    monkeypatch.setattr("capsule_vision.ui.recipe_page.read_model_labels", metadata)
+    release = Event()
+    assert window.editing.run_io(lambda: release.wait(5), lambda _value, _error: None)
+    try:
+        for module in ("3", "4"):
+            session.registry = ModelRegistry((replace(original, module_id=module),))
+            page.show_draft()
+            assert not page.label_checks and not page.area_fields
+        if hidden:
+            window.navigate(0)
+        QApplication.processEvents()
+        with patch.object(page, "_ensure_model_labels") as check:
+            page.refresh_state()
+            QApplication.processEvents()
+            check.assert_not_called()
+        assert not calls
+    finally:
+        release.set()
+    until(lambda: not page.busy)
+    if hidden:
+        assert not calls and not page.labels_loading
+        window.navigate(1)
+    until(lambda: tuple(page.label_checks) == ("Latest",))
+    assert calls == ["4"]
+
+
+def test_failed_metadata_retries_on_reload_and_reopen(
+    configured_screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, session, _ = configured_screen
+    page = window.recipe_page
+    assert session.entry is not None
+    saved = session.entry.path.read_bytes()
+    calls: list[str] = []
+
+    def metadata(
+        path: Path, *, module_id: str, expected_sha256: str
+    ) -> tuple[str, ...]:
+        calls.append(module_id)
+        if len(calls) == 1:
+            raise RuntimeError()
+        if len(calls) == 2:
+            raise RuntimeError("Metadata unavailable")
+        return ("Recovered",)
+
+    monkeypatch.setattr("capsule_vision.ui.recipe_page.read_model_labels", metadata)
+    window.navigate(0)
+    window.navigate(1)
+    error = text("recipe_labels_error", page.language)
+    until(lambda: not page.labels_loading and page.status.text() == error)
+    page.refresh_state()
+    QApplication.processEvents()
+    assert len(calls) == 1 and not page.label_checks
+    page.buttons["reload"].click()
+    until(
+        lambda: (
+            len(calls) == 2 and not page.labels_loading and page.status.text() == error
+        )
+    )
+    window.navigate(0)
+    window.navigate(1)
+    until(lambda: tuple(page.label_checks) == ("Recovered",))
+    assert len(calls) == 3 and page.status.text() != error
+    assert session.entry.path.read_bytes() == saved and not session.dirty
+
+
+def test_cancelled_close_resumes_labels_after_actual_reader_exit(
+    configured_screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _, _ = configured_screen
+    page = window.recipe_page
+    delivered, release, closed = Event(), Event(), Event()
+
+    class HeldExit(Thread):
+        def run(self) -> None:
+            super().run()
+            if not delivered.is_set():
+                delivered.set()
+                assert release.wait(5)
+
+    monkeypatch.setattr("capsule_vision.ui.recipe_page.Thread", HeldExit)
+    edit(page.metadata["display_name"], "Unsaved draft")
+    window.navigate(0)
+    window.navigate(1)
+    try:
+        until(delivered.is_set)
+        QApplication.processEvents()
+        window.request_editing_close(closed.set)
+        assert page.labels_loading and not page.label_checks and not closed.is_set()
+        assert page.findChild(QMessageBox) is None
+    finally:
+        release.set()
+    until(lambda: page.findChild(QMessageBox) is not None)
+    dialog = page.findChild(QMessageBox)
+    assert dialog is not None and not page.labels_loading
+    dialog.reject()
+    until(lambda: not page.labels_loading and bool(page.label_checks))
+    assert (
+        not closed.is_set() and page.metadata["display_name"].text() == "Unsaved draft"
+    )
 
 
 def test_inline_labels_wrap_and_cards_follow_content(
