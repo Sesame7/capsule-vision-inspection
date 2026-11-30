@@ -1614,9 +1614,11 @@ replaces the candidate, and only successful Start changes the active configurati
 An unpublished change, unchanged Save or unrelated Recipe Save does not invalidate
 the candidate.
 
-Production's compact saved-Recipe selector accepts a valid saved definition before
-preparing its MachineLayout, Model and source dependencies, off Qt dispatch on the
-existing bounded worker. Application retains this session-only selected identity
+Production's compact saved-Recipe selector accepts a valid catalog entry on the
+bounded worker. Preparation uses that entry to resolve the MachineLayout, Model and
+source dependencies off Qt dispatch. If the saved Recipe or its process catalog no
+longer matches the accepted entry, preparation requires explicit reselection even
+when the Recipe ID is unchanged. Application retains this session-only selected identity
 independently of the prepared candidate. Missing dependencies retain the selection
 in UNCONFIGURED, with setup guidance and Start unavailable; invalid dependencies
 remain preparation errors. Neither outcome installs a synthetic candidate or admits

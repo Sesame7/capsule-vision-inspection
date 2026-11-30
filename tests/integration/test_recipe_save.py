@@ -30,6 +30,7 @@ from capsule_vision.application.editing import RecipeEditorSession
 from capsule_vision.application.identity_models import Role
 from capsule_vision.application.image_archive import ArchiveSnapshot
 from capsule_vision.configuration import load_recipe, save_machine_layout
+from capsule_vision.configuration.catalog import RecipeEntry
 from capsule_vision.localization.catalog import text
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
@@ -75,12 +76,12 @@ def test_changed_selected_save_blocks_start_until_explicit_reselection(
         prepare = RecipeEditorSession.prepare_saved
 
         def counted(
-            editor: RecipeEditorSession, identity: str
+            editor: RecipeEditorSession, entry: RecipeEntry
         ) -> PreparedConfiguration:
-            calls.append((identity, get_ident()))
+            calls.append((entry.recipe.recipe_id, get_ident()))
             preparing.set()
             assert release.wait(10)
-            return prepare(editor, identity)
+            return prepare(editor, entry)
 
         monkeypatch.setattr(RecipeEditorSession, "prepare_saved", counted)
         window.navigate(1)
@@ -278,7 +279,7 @@ def test_unrelated_and_unchanged_saves_do_not_prepare(
     assert before.selected_recipe is not None
     picker = window.production_recipes
 
-    def forbidden(_owner: RecipeEditorSession, _identity: str) -> PreparedConfiguration:
+    def forbidden(_owner: RecipeEditorSession, _saved: object) -> PreparedConfiguration:
         pytest.fail("Unrelated or unchanged Save must not prepare")
 
     monkeypatch.setattr(RecipeEditorSession, "prepare_saved", forbidden)
@@ -382,7 +383,7 @@ def test_failed_reselection_keeps_saved_definition_and_blocks_start(
         session.machine_path.write_text("broken", encoding="utf8")
     else:
 
-        def fail(_owner: RecipeEditorSession, _identity: str) -> PreparedConfiguration:
+        def fail(_owner: RecipeEditorSession, _saved: object) -> PreparedConfiguration:
             raise ValueError("isolated preparation failure")
 
         monkeypatch.setattr(RecipeEditorSession, "prepare_saved", fail)

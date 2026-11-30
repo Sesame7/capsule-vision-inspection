@@ -149,9 +149,11 @@ def test_save_observation_invalidates_before_release_and_fences_older_selection(
         second = app.begin_recipe_selection("product-a")
         with app.recipe_preparation(second):
             app.accept_recipe_selection(second, saved.recipe)
-            refreshed = session.prepare_saved("product-a")
+            refreshed = session.prepare_saved(saved)
         app.install_recipe_selection(second, refreshed)
         assert refreshed.configuration.display_name == "Latest saved"
+        assert refreshed.recipe_dependencies is not None
+        assert refreshed.recipe_dependencies.entry is saved
         assert not app.snapshot().candidate_requires_preparation
         assert app.snapshot().candidate_prepared is refreshed
         app.observe_saved_recipe("other")

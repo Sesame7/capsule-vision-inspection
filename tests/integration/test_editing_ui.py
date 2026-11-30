@@ -161,7 +161,7 @@ def test_production_preparation_ignores_editor_selection_but_fences_close(
     entered, release = Event(), Event()
     errors: list[BaseException | None] = []
 
-    def blocked(_session: RecipeEditorSession, _recipe: str) -> PreparedConfiguration:
+    def blocked(_session: RecipeEditorSession, _saved: object) -> PreparedConfiguration:
         entered.set()
         assert release.wait(5)
         return prepared

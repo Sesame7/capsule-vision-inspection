@@ -117,7 +117,7 @@ def test_two_runs_exact_revisions_frozen_values_and_restart(
         request = app.begin_recipe_selection(saved.recipe.recipe_id)
         with app.recipe_preparation(request):
             app.accept_recipe_selection(request, saved.recipe)
-            prepared = editor.prepare_saved(saved.recipe.recipe_id)
+            prepared = editor.prepare_saved(saved)
         app.install_recipe_selection(request, prepared).result(WAIT)
         publication = communication_publication(
             startup.data.communication,
@@ -455,7 +455,7 @@ def test_failed_warmup_and_model_preparation_preserve_prior_run(
     request = app.begin_recipe_selection(saved.recipe.recipe_id)
     with app.recipe_preparation(request), pytest.raises(ConfigurationError) as failed:
         app.accept_recipe_selection(request, saved.recipe)
-        editor.prepare_saved(saved.recipe.recipe_id)
+        editor.prepare_saved(saved)
     app.recipe_selection_failed(request, failed.value)
     assert app.snapshot().candidate_requires_preparation
     assert app.history.run_configuration(first).result(WAIT) == original

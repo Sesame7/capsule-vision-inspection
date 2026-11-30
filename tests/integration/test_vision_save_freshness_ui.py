@@ -519,7 +519,7 @@ def test_failed_same_id_preparation_cannot_clear_stale_candidate(
     until(lambda: not window.editing.busy)
     applied = QSignalSpy(window.editing.applied)
 
-    def failed(_session: RecipeEditorSession, _recipe_id: str) -> None:
+    def failed(_session: RecipeEditorSession, _saved: object) -> None:
         raise ConfigurationError("isolated preparation failure")
 
     monkeypatch.setattr(RecipeEditorSession, "prepare_saved", failed)
@@ -560,7 +560,7 @@ def test_external_start_preflight_failure_and_reselection_clear_recovery_feedbac
     assert not window.buttons["operation"].isEnabled()
     previous = window.snapshot.candidate_prepared
 
-    def unavailable(_session: RecipeEditorSession, _recipe_id: str) -> None:
+    def unavailable(_session: RecipeEditorSession, _saved: object) -> None:
         raise ConfigurationError("stale recovery preparation failed")
 
     with monkeypatch.context() as patch:

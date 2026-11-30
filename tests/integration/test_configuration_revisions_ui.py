@@ -393,7 +393,7 @@ def test_recipe_published_unconfirmed_is_visible_and_blocks_old_candidate(
     until(lambda: not window.editing.busy and not window.recipe_page.labels_loading)
 
     def forbidden(
-        _session: RecipeEditorSession, _identity: str
+        _session: RecipeEditorSession, _saved: object
     ) -> PreparedConfiguration:
         pytest.fail("Unconfirmed publication must not prepare")
 

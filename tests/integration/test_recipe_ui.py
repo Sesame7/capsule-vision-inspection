@@ -48,6 +48,7 @@ from capsule_vision.configuration import (
     load_recipe,
     save_recipe,
 )
+from capsule_vision.configuration.catalog import RecipeEntry
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import LANGUAGES, Language
 from capsule_vision.ui.recipe_page import DirtyDecision
@@ -1812,17 +1813,11 @@ def test_async_preparation_close_wait_and_no_late_apply(
     thread_ids: list[int] = []
     before = window.bridge.application.snapshot().candidate
 
-    def held(recipe: RecipeDefinition) -> PreparedConfiguration:
+    def held_saved(_self: object, entry: RecipeEntry) -> PreparedConfiguration:
         thread_ids.append(get_ident())
         entered.set()
         assert release.wait(5)
-        return prepare(recipe)
-
-    assert session.entry is not None
-    saved_recipe = session.entry.recipe
-
-    def held_saved(_self: object, _id: str) -> PreparedConfiguration:
-        return held(saved_recipe)
+        return prepare(entry.recipe)
 
     monkeypatch.setattr(type(session), "prepare_saved", held_saved)
     try:
@@ -2066,7 +2061,7 @@ def test_dirty_save_switch_leaves_production_selection_unchanged(
     page = window.recipe_page
     before = window.bridge.application.snapshot()
 
-    def forbidden(_session: object, _recipe_id: str) -> PreparedConfiguration:
+    def forbidden(_session: object, _saved: object) -> PreparedConfiguration:
         pytest.fail("Dirty Save must not prepare")
 
     def save(callback: Callable[[DirtyDecision], None]) -> None:

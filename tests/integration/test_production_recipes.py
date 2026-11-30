@@ -34,11 +34,13 @@ from capsule_vision.application import (
     PreparedConfiguration,
     StartBlocker,
 )
+from capsule_vision.application.application import RecipeSelection
 from capsule_vision.application.audit import AuditQuery
 from capsule_vision.application.editing import RecipeEditorSession
 from capsule_vision.application.identity_models import Role
 from capsule_vision.application.startup import load_startup
 from capsule_vision.configuration import RecipeDefinition, load_recipe, save_recipe
+from capsule_vision.configuration.catalog import RecipeEntry
 from capsule_vision.configuration.preferences import load_preferences
 from capsule_vision.localization.catalog import text
 from capsule_vision.ui.bootstrap import create_window
@@ -55,9 +57,11 @@ def test_startup_restores_latest_saved_same_id_without_start(
     calls: list[str] = []
     prepare = RecipeEditorSession.prepare_saved
 
-    def counted(owner: RecipeEditorSession, identity: str) -> PreparedConfiguration:
-        calls.append(identity)
-        return prepare(owner, identity)
+    def counted(
+        owner: RecipeEditorSession, entry: RecipeEntry
+    ) -> PreparedConfiguration:
+        calls.append(entry.recipe.recipe_id)
+        return prepare(owner, entry)
 
     monkeypatch.setattr(RecipeEditorSession, "prepare_saved", counted)
     delivery = FutureDelivery()
@@ -371,6 +375,47 @@ def test_catalog_refresh_never_selects_or_prepares_and_same_id_reads_disk(
     save_recipe(entry.path, entry.recipe)
 
 
+def test_same_id_replacement_after_acceptance_requires_reselection(
+    configured_screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, session, _ = configured_screen
+    app, picker = window.bridge.application, window.production_recipes
+    saved = session.read_saved("product-b")
+    replacement = replace(saved.recipe, product_code="replacement")
+    previous = app.snapshot().candidate_prepared
+    accept = app.accept_recipe_selection
+
+    def replace_after_acceptance(
+        request: RecipeSelection, recipe: RecipeDefinition
+    ) -> None:
+        accept(request, recipe)
+        save_recipe(saved.path, replacement)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "accept_recipe_selection", replace_after_acceptance)
+        picker.select(picker.recipes.findData(saved.recipe.recipe_id))
+        until(lambda: not window.editing.busy)
+
+    failed = app.snapshot()
+    assert load_recipe(saved.path) == replacement
+    assert failed.selected_recipe is not None
+    assert failed.selected_recipe.recipe_id == saved.recipe.recipe_id
+    assert (
+        failed.candidate_prepared is previous and failed.candidate_requires_preparation
+    )
+    assert picker.feedback is not None and picker.feedback[0] == "recipe_prepare_error"
+    with pytest.raises(ApplicationStateError):
+        app.start()
+
+    picker.select(picker.recipes.findData(saved.recipe.recipe_id))
+    until(lambda: not window.editing.busy)
+    recovered = app.snapshot()
+    candidate = recovered.candidate_prepared
+    assert candidate is not None and candidate.recipe_dependencies is not None
+    assert candidate.recipe_dependencies.entry.recipe == replacement
+    assert not recovered.candidate_requires_preparation
+
+
 @pytest.mark.parametrize("completion", ["success", "failure", "obsolete", "close"])
 def test_async_selection_is_bounded_and_stale_results_cannot_install(
     configured_screen: Screen, monkeypatch: pytest.MonkeyPatch, completion: str
@@ -383,13 +428,13 @@ def test_async_selection_is_bounded_and_stale_results_cannot_install(
     workers: list[int] = []
     original = RecipeEditorSession.prepare_saved
 
-    def held(owner: RecipeEditorSession, identity: str) -> PreparedConfiguration:
+    def held(owner: RecipeEditorSession, entry: RecipeEntry) -> PreparedConfiguration:
         workers.append(get_ident())
         entered.set()
         assert release.wait(5)
         if completion == "failure":
             raise ValueError("Preparation failed")
-        return original(owner, identity)
+        return original(owner, entry)
 
     monkeypatch.setattr(RecipeEditorSession, "prepare_saved", held)
     if completion == "obsolete":
@@ -503,10 +548,10 @@ def test_pending_selection_cannot_outlive_its_actor(
     entered, release = Event(), Event()
     original = RecipeEditorSession.prepare_saved
 
-    def held(session: RecipeEditorSession, recipe_id: str) -> PreparedConfiguration:
+    def held(session: RecipeEditorSession, entry: RecipeEntry) -> PreparedConfiguration:
         entered.set()
         assert release.wait(10)
-        return original(session, recipe_id)
+        return original(session, entry)
 
     monkeypatch.setattr(RecipeEditorSession, "prepare_saved", held)
     try:

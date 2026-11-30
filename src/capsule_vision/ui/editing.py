@@ -250,7 +250,7 @@ class EditingCoordinator(QObject):
             with self.bridge.application.recipe_preparation(request):
                 entry = preparation.read_saved(recipe_id)
                 self.bridge.application.accept_recipe_selection(request, entry.recipe)
-                return preparation.prepare_saved(recipe_id)
+                return preparation.prepare_saved(entry)
 
         if not self.run_io(prepare, prepared):
             completed(

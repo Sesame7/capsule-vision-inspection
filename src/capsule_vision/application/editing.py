@@ -502,9 +502,9 @@ class RecipeEditorSession:
             )
         return entry
 
-    def prepare_saved(self, recipe_id: str) -> PreparedConfiguration:
-        """Resolve the current saved identity off dispatch; never read an editor draft."""
-        entry = self.read_saved(recipe_id)
+    def prepare_saved(self, recipe_id: str | RecipeEntry) -> PreparedConfiguration:
+        """Prepare the accepted catalog entry, or resolve a saved ID for direct callers."""
+        entry = self.read_saved(recipe_id) if isinstance(recipe_id, str) else recipe_id
         self.process_catalog = entry.process_catalog
         if self.machine_path is not None:
             try:

@@ -729,8 +729,9 @@ def test_failed_final_startup_checks_keep_candidate_unpublished(
 
         request = app.begin_recipe_selection(recipe_id)
         with app.recipe_preparation(request):
-            app.accept_recipe_selection(request, editor.read_saved(recipe_id).recipe)
-            candidate = editor.prepare_saved(recipe_id)
+            entry = editor.read_saved(recipe_id)
+            app.accept_recipe_selection(request, entry.recipe)
+            candidate = editor.prepare_saved(entry)
         app.install_recipe_selection(request, candidate).result(WAIT)
         recovered = app.snapshot()
         assert recovered.state is ApplicationState.READY
