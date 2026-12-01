@@ -35,7 +35,7 @@ from capsule_vision.localization.languages import Language
 from capsule_vision.localization.record_text import readable_value as readable_value
 from capsule_vision.localization.record_text import record_reason as record_reason
 
-from .direction import technical_columns
+from .direction import column_heading_alignment, technical_columns
 from .history_result_filter import RecordsFilterCombo
 from .image_tools import navigation_image_icon
 from .style import Style, theme_colors
@@ -227,6 +227,7 @@ class HistoryEventTable(RecordsPage):
         for col, (key, _, _, _) in enumerate(columns):
             caption = text(key, language)
             item = QTableWidgetItem(caption)
+            item.setTextAlignment(column_heading_alignment(self.table, col))
             full_key = {
                 "short_time": "audit_time",
                 "records_user": "identity_username",

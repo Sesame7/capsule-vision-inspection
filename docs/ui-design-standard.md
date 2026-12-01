@@ -37,8 +37,9 @@ and [communication](communication.md).
 - Reuse the [Qt style](../src/capsule_vision/ui/style.py) for spacing, touch
   targets, themed icons and interaction states. Size navigation and actions for
   the current language and reserve space for alternate action states. Mirror ordinary tabs, forms, tables, menus and navigation icons
-  in the window’s reading direction. Keep the Production player on the physical
-  right in action order. Preserve camera positions, channels, exposure indicators,
+  in the window’s reading direction. Keep the Inspect Batch card on the physical
+  left and the Production player on the physical right in action order.
+  Preserve camera positions, channels, exposure indicators,
   image axes and NG gallery geometry. When space is tight, wrap related controls
   together and keep labels with their values.
 - Design for the two [workstation profiles](field-ui-validation.md#native-screenshots-and-geometry)

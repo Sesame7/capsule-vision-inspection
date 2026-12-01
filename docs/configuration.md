@@ -127,13 +127,20 @@ Tigrinya has an independent catalog, not Amharic translations.
 Afrikaans and Zulu use Latin script;
 Hausa preserves ɓ/ɗ/ƙ and Uzbek uses oʻ/gʻ. Alternative scripts are not aliases.
 `az-Latn` supports Latin-script Azerbaijani only; `az` and other scripts are not aliases.
-The collapsed selector uses compact language labels; its popup shows full native
-names in a single column that expands to fit all 65 languages when screen height
-permits. On shorter screens the popup stays within the available work area and
-provides scrolling. Display order pins `zh`, `zh-TW`, `en`, then `lzh` (文言). The
-remaining Latin-script native names sort case/accent-insensitively. Greek, Cyrillic, Armenian, Georgian,
-Japanese, Korean, Thai, Devanagari, Bengali, Tamil, Telugu, Sinhala, Ethiopic and Khmer groups follow;
-native-name order is stable within groups.
+The collapsed selector uses compact language labels. In the main window and
+portable History, the native popup shows all 65 full names in one column.
+It aligns with the selector's right edge in LTR and left edge in RTL, within
+the work area of the screen containing the selector. It opens below by
+preference, or above when the full list cannot fit below and there is more room
+above. The list scrolls when the available space on that side is too short.
+The popup groups languages by their declared layout direction. The LTR group
+starts with `zh`, `zh-TW` and `en`. The remaining Latin-script native names sort
+case/accent-insensitively. Greek, Cyrillic, Armenian, Georgian, Japanese, Korean,
+Thai, Devanagari, Bengali, Tamil, Telugu, Sinhala, Ethiopic and Khmer follow,
+with stable native-name order within each group. A native, non-selectable
+divider precedes the RTL group, currently Literary Chinese (`lzh`, 文言).
+Each row aligns its name and globe to the left for an LTR language or to the
+right for an RTL language, in either window direction.
 This presentation order is independent of saved codes and does not change with
 the active language or theme. `pt-PT` and `pt-BR` are distinct.
 It saves only the existing language preference;
@@ -358,8 +365,10 @@ The Administrator's resizable Manage Users dialog prefers 850×500 Qt logical pi
 bounded by the available screen work area on first display. Its read-only,
 single-selection table sizes Role, Status and Last Login for their localized
 headings and values, including the local date and time to the minute. Username
-uses the remaining viewport width. Headers and cells align to the leading edge. When a selected
-username is elided, its full original value appears once above the account actions.
+uses the remaining viewport width. Headers align with their values. Username,
+Role and Status use the leading edge. Last Login keeps the date and time
+together in LTR. When a selected username is elided, its full original value
+appears once above the account actions.
 Full cell values are available through tooltips and accessibility. Disabled
 accounts remain in the list. Additional accounts scroll within the dialog.
 Refresh and language changes preserve selection by account ID.

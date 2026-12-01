@@ -34,7 +34,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QSizePolicy,
-    QSpacerItem,
     QStackedWidget,
     QStyle,
     QStyleOptionButton,
@@ -258,18 +257,15 @@ class MainWindow(QMainWindow):
             Style.space, Style.small, Style.space, Style.small
         )
         summary_layout.setSpacing(Style.small)
-        # The player is operated by physical position. Mirror the ordinary
-        # content inside the other two header regions independently.
+        # Batch and player have physical anchors. Their equal-stretch columns
+        # center the Recipe when there is room and yield to the wider side.
         player_header = QWidget()
         player_header.setLayoutDirection(LTR)
         header = self.summary_header = QGridLayout(player_header)
         header.setContentsMargins(0, 0, 0, 0)
         header.setHorizontalSpacing(Style.space)
-        header.setColumnStretch(1, 1)
-        self._batch_balance = QSpacerItem(
-            0, 0, QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
-        )
-        header.addItem(self._batch_balance, 0, 0)
+        header.setColumnStretch(0, 1)
+        header.setColumnStretch(2, 1)
         self.identity_group = QWidget()
         identity_row = QVBoxLayout(self.identity_group)
         identity_row.setContentsMargins(0, 0, 0, 0)
@@ -298,7 +294,12 @@ class MainWindow(QMainWindow):
         batch_row = QHBoxLayout(self.batch_group)
         batch_row.setContentsMargins(10, 4, 6, 4)
         batch_row.setSpacing(Style.small)
-        header.addWidget(self.batch_group, 0, 0, Qt.AlignmentFlag.AlignLeft)
+        header.addWidget(
+            self.batch_group,
+            0,
+            0,
+            Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignLeft,
+        )
         self.batch_icon = QLabel()
         self.batch_icon.setFixedSize(Style.icon, Style.icon)
         batch_row.addWidget(self.batch_icon)
@@ -329,6 +330,9 @@ class MainWindow(QMainWindow):
         batch_row.addWidget(batch)
         self.buttons = {"batch": batch}
         self.operation_group = QWidget()
+        self.operation_group.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred
+        )
         operations = QHBoxLayout(self.operation_group)
         operations.setContentsMargins(0, 0, 0, 0)
         operations.setSpacing(Style.small)
@@ -816,6 +820,15 @@ class MainWindow(QMainWindow):
         self.language = language
         self.identity_group.setLayoutDirection(self.layoutDirection())
         self.batch_group.setLayoutDirection(self.layoutDirection())
+        # Align the painted text to its icon even when the number or caption
+        # has a different reading direction from the metrics row.
+        metric_alignment = QStyle.visualAlignment(
+            self.layoutDirection(),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
+        for value, caption in self.metrics.values():
+            value.setAlignment(metric_alignment)
+            caption.setAlignment(metric_alignment)
         self.production_recipes.language = language
         self.production_recipes.refresh_state()
         self.recipe_page.set_language(language)
@@ -1034,27 +1047,15 @@ class MainWindow(QMainWindow):
                 )
             )
             button.ensurePolished()
-        # Reserve action variants within the active language so a running
-        # machine cannot move a target when Start becomes Resume or Pause becomes Step.
-        player_width = max(
-            Style.touch,
-            min(
-                120,
-                20
-                + max(
-                    self.buttons["operation"]
-                    .fontMetrics()
-                    .horizontalAdvance(text(key, self.language))
-                    for key in (
-                        "replay_start",
-                        "replay_continue",
-                        "replay_pause",
-                        "replay_step",
-                        "production_stop",
-                    )
-                ),
-            ),
+        # Reserve each source's alternate actions before Start or Pause changes.
+        variants = ("replay_start", "production_stop")
+        if not basler:
+            variants += ("replay_continue", "replay_pause", "replay_step")
+        metrics = QFontMetricsF(self.buttons["operation"].font())
+        widest_caption = max(
+            metrics.horizontalAdvance(text(key, self.language)) for key in variants
         )
+        player_width = max(120, ceil(widest_caption) + 20)
         for key in ("operation", "pause", "stop"):
             button = self.buttons[key]
             button.setFixedWidth(player_width)
@@ -1065,10 +1066,6 @@ class MainWindow(QMainWindow):
                     button.width() - 20,
                 )
             )
-        slots = 2 if basler else 3
-        self.operation_group.setFixedWidth(
-            Style.touch + slots * (self.buttons["operation"].width() + Style.small)
-        )
         self.context_control.setCurrentIndex(1 if actions["secondary"] else 0)
 
     @Slot(object)
@@ -2004,8 +2001,6 @@ class MainWindow(QMainWindow):
         self.batch_label.ensurePolished()
         self.batch_caption.ensurePolished()
         batch_padding = 16 + 2 * self.batch_group.frameWidth()
-        # Balance the outer columns when possible. On narrow windows the empty
-        # space after Batch can serve the active name without moving controls.
         self.state_label.ensurePolished()
         state_width = max(
             self.state_label.fontMetrics().horizontalAdvance(text(key, language))
@@ -2037,15 +2032,12 @@ class MainWindow(QMainWindow):
             )
             + 2
         )
-        side_width = self.operation_group.width()
         batch_fixed = (
             self.buttons["batch"].width()
             + self.batch_icon.width()
             + batch_padding
             + 2 * Style.small
         )
-        # Balance the outer columns when space permits, with a preferred spacer
-        # that can shrink instead of retaining a wide window's minimum width.
         margins = self.summary_layout.contentsMargins()
         header_width = (
             self.summary.contentsRect().width()
@@ -2069,35 +2061,25 @@ class MainWindow(QMainWindow):
                 ),
             ),
         )
-        batch_reservation = batch_fixed + natural_batch_width
-        identity_width = max(
+        identity_minimum = max(
             state_width
             + Style.small
             + self.identity_label.fontMetrics().horizontalAdvance(
                 f"{text('active_recipe', language)}: …"
             ),
             self.production_recipes.minimumSizeHint().width(),
-            min(
-                self.production_recipes.sizeHint().width(),
-                header_width - side_width - batch_reservation,
-            ),
         )
-        # Borrow unused Batch reservation before shortening the active/pending name.
-        # Arbitrary Batch IDs retain their full identity in the existing tooltip.
-        batch_width = max(1, header_width - side_width - identity_width - batch_fixed)
+        # Leave room for the active Recipe and player before eliding a long Batch ID.
+        batch_width = max(
+            1,
+            header_width
+            - self.operation_group.sizeHint().width()
+            - identity_minimum
+            - batch_fixed,
+        )
         self.batch_label.setFixedWidth(min(batch_width, natural_batch_width))
         self.batch_caption.setFixedWidth(self.batch_label.width())
         self.batch_group.setFixedWidth(self.batch_label.width() + batch_fixed)
-        available_sides = max(0, header_width - identity_width)
-        balanced = min(max(side_width, self.batch_group.width()), available_sides // 2)
-        self.summary_header.setColumnMinimumWidth(2, max(side_width, balanced))
-        self._batch_balance.changeSize(
-            min(max(side_width, balanced), max(0, available_sides - side_width)),
-            0,
-            QSizePolicy.Policy.Preferred,
-            QSizePolicy.Policy.Minimum,
-        )
-        self.summary_header.invalidate()
         self.identity_group.updateGeometry()
         self.summary_header.activate()
         self.identity_group.setMaximumWidth(max(290, state_width))

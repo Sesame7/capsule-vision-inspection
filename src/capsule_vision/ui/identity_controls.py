@@ -54,6 +54,7 @@ from capsule_vision.application.passwords import weak_password
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import column_heading_alignment, technical_columns
 from .future_delivery import FutureDelivery
 from .shell import NavigationBar
 from .style import Style, production_icon, theme_colors
@@ -289,6 +290,7 @@ class UsersDialog(_AccountDialog):
         self.language: Language = "en"
         self.controls: dict[str, QPushButton] = {}
         self.table = QTableWidget(0, 4)
+        technical_columns(self.table, 3)
         self.table.setObjectName("accounts")
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -598,9 +600,7 @@ class UsersDialog(_AccountDialog):
         for column in range(4):
             item = self.table.horizontalHeaderItem(column)
             assert item is not None
-            item.setTextAlignment(
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-            )
+            item.setTextAlignment(column_heading_alignment(self.table, column))
             item.setToolTip(item.text())
             item.setData(Qt.ItemDataRole.AccessibleTextRole, item.text())
         for index, account in enumerate(self.accounts):

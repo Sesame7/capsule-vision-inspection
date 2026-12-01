@@ -1028,8 +1028,10 @@ automatic VACUUM or image deletion.
 Records opens on **Batches**, followed by **NG**, **Cycles**, **Audit** and
 **Alarms**. The NG tab pairs a capsule outline with the same caption in every
 language. Its tooltip and accessible name give the full localized name for NG
-Capsules. Both window owners use native tabs in reading order. Their widths follow the
-current icons and captions, with four-pixel gutters and elision under constraint.
+Capsules. Both window owners use native tabs in reading order. Each tab prefers
+132 logical pixels, grows for a longer current caption and can shrink under
+constraint. The icon and caption are centered together inside the rounded face,
+with a four-pixel gutter on the trailing side.
 All roles can browse the first three tabs. Cycles identifies Inspection History
 in its tooltip and accessible name. The trailing Records action pairs the
 export icon with **PDF**. Its tooltip and accessible name identify the report and
@@ -1075,7 +1077,9 @@ Alarms its category. The closed Cycle result and Alarm type filters use the
 shell's 10-logical-pixel horizontal padding. Long captions elide inside the
 text field, and tooltips retain the full selection descriptions.
 The lists size columns from the native current-language header, font metrics and
-representative business values. Selecting a row, paging and refreshing retain
+representative business values. In either window direction, headings align with
+their column's values, including LTR timestamps and right-aligned counts.
+Selecting a row, paging and refreshing retain
 these widths. Audit outcomes and Alarm states reserve their active language’s
 widest state. Longer values can elide. If the minimum width
 budget exceeds the viewport, columns share the available width down to Qt's
@@ -1690,19 +1694,23 @@ existing destinations (Production, Recipe, Communication, History and Vision)
 use the visible English captions Inspect, Recipe, Connections, Records and Cameras.
 Connections (连接 in Simplified Chinese) and Cameras (相机) use their localized
 destination names on the buttons, in tooltips and for assistive technology.
-Each page button centers its icon and localized caption together. Native size
-hints use the current caption and icon. Extra window width goes into the gap
-before the trailing user, theme and native language controls. Exceptionally long captions elide
-when painted. Accessibility retains the full caption and localized destination,
-and the tooltip identifies the destination.
+Each page button centers its icon and localized caption together. The five
+preferred widths start at 110, 124, 142, 128 and 128 logical pixels in page
+order. They grow for the current caption and font. The row keeps six-pixel
+spacing between neighbors and gives extra width to the gap before the user,
+theme and language controls. Under constraint, buttons can shrink and elide
+their captions. Accessibility retains the full caption and localized
+destination, and the tooltip identifies the destination.
 
-The user menu sizes to the account name up to 192 logical pixels. Longer
-usernames elide. The tooltip and accessible name retain the full username and role. Short dropdown
-lists show all choices when space permits. Longer lists scroll and retain
-keyboard selection; the language selector keeps its native 65-language popup.
+The user menu prefers 192 logical pixels. Its caption follows the allocated
+width, and the tooltip and accessible name retain the full username and role.
+The main navigation language selector prefers 112 logical pixels and keeps
+enough room for its globe, current label and chevron. Short dropdown lists show
+all choices when space permits. Longer lists scroll and retain keyboard
+selection. The language selector keeps its native 65-language popup.
 Pointer activation preserves focus and checked or selected state without
-leaving a keyboard focus outline. Keyboard navigation uses Qt's visible focus
-cue, independently of selection.
+leaving a keyboard focus outline. Tab traversal and arrow-key navigation show
+Qt's keyboard focus cue independently of selection.
 
 Native numeric inputs share compact, vertically paired chevrons on the right,
 with themed hover, pressed, disabled and focus states. Their existing ranges,
@@ -1723,15 +1731,17 @@ separate applicable Fault Reset slot. Connecting uses the localized connection
 caption before the existing warm-up presentation.
 The player icons always sit above their captions.
 The player keeps its action order at the physical right in both directions.
-Its equal-width buttons are 60 logical pixels high and fit the current
-language’s action variants up to 120 logical pixels wide. Captions elide when
+Its buttons prefer 120 × 60 logical pixels and share a width that grows for
+longer action captions in the current source and language. Folder Replay
+reserves room for Resume and Step before the state changes. Captions elide when
 needed and retain their full names and guidance in tooltips and accessible text.
 Inspect shows the Reset icon in its reserved slot when Application reports FAULT
 and both the runtime and model-preparation owners have released their resources.
 Operators and higher roles can activate it.
-Batch has its localized label above a prominent value, with Edit at the trailing edge.
-Its text budget follows ordinary content and is capped for long values; elision
-never changes the underlying Batch identity or its full tooltip/accessibility text.
+The Batch card stays at the physical left margin and grows inward as its value
+lengthens. Its localized label sits above the value, with Edit at the trailing
+edge in the reading direction. Long values elide within the card. Its tooltip
+and accessible text retain the full Batch identity.
 The editor shows the current Batch ID and a separate input. Enter or **Set Batch ID**
 submits a nonempty value. Escape and the window close button discard the edit.
 A named Batch offers **End Batch** with **Keep Open** as the confirmation default.
@@ -1754,8 +1764,9 @@ warnings or faults. Camera cards replace the empty-canvas guidance when a prepar
 layout becomes available.
 The selector prefers 170 logical pixels; long names elide only in its closed label,
 with full text retained in the model, tooltips and accessibility.
-Header space after Batch and selector width can shrink while preserving the player
-slots and common Batch IDs. Save actions reserve
+The state and Recipe controls center in the header when both sides fit. On a
+narrower window they shift just far enough to clear the Batch card or the player.
+The selector can shrink while preserving the player slots and common Batch IDs. Save actions reserve
 localized group budgets, borrowing flexible feedback/summary space. Conventional
 utilities such as History paging/refresh, Recipe color sampling, Communication
 group editing and advanced-settings disclosures use touch-sized icons with full
@@ -1792,7 +1803,9 @@ identity, channel indicators and timing appear in the card header.
 Production shows localized Cycles, `OK`, `NG`, `EMPTY` and `Δt` captions for completed
 cycles, channel occurrences and last inspection duration. Counts come directly
 from the application business counters; unavailable
-timing displays `--`. Whole metric groups wrap when their text cannot fit one row.
+timing displays `--`. Each caption and value aligns toward its own icon in both
+reading directions. Numeric values retain LTR text. Whole metric groups wrap
+when their text cannot fit one row.
 These are cumulative occurrences, retained by Stop/Start and Recipe changes and
 scoped to the selected Batch.
 

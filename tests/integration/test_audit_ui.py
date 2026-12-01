@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QDate, QPoint, QRect, Qt, QTimeZone
 from PySide6.QtGui import QTextTable
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QTableWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QStyleOptionTab, QTableWidget
 from tests.support.application import WAIT, production
 from tests.support.qt import VISUAL_LANGUAGES, close_window, ensure_test_fonts, until
 from tests.support.startup import (
@@ -699,11 +699,22 @@ def test_record_segments_filters_and_columns_stay_usable_in_both_profiles(
         for width, height in ((1080, 1920), (1920, 1080)):
             window.resize(width, height)
             window.set_theme("dark" if width < height else "light")
+            window.set_language("vi")
             qapp.processEvents()
+            audit = QStyleOptionTab()
+            bar.initStyleOption(audit, 3)
+            assert audit.text == text("records_audit", "vi")
+            assert bar.tabRect(3).width() >= (
+                audit.fontMetrics.horizontalAdvance(audit.text)
+                + audit.iconSize.width()
+                + Style.icon_text_gap
+            )
             for lang in VISUAL_LANGUAGES:
                 window.set_language(lang)
                 qapp.processEvents()
                 slots = tuple(bar.tabRect(i) for i in range(5))
+                if lang == "en":
+                    assert all(slot.width() >= 132 for slot in slots)
                 assert all(
                     r.height() >= Style.touch and r.width() >= Style.touch
                     for r in slots

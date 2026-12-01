@@ -24,7 +24,7 @@ from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 from capsule_vision.ui import shell
 from capsule_vision.ui.shell import PAGE_CAPTIONS, PAGES, NavigationBar
-from capsule_vision.ui.style import Style, apply_theme
+from capsule_vision.ui.style import Style, apply_theme, set_window_language
 
 
 @pytest.fixture
@@ -105,7 +105,12 @@ def test_current_language_slots_fit_and_stay_still_on_page_selection(
                     button.accessibleName(),
                     button.accessibleDescription(),
                 )
-    for username in (None, "Morgan Alvarez", "An exceptionally long account name " * 3):
+    for username in (
+        None,
+        "TestAdmin",
+        "Morgan Alvarez",
+        "An exceptionally long account name " * 3,
+    ):
         bar.present_user(username, "Operator")
         qapp.processEvents()
         assert_fit(bar)
@@ -160,11 +165,40 @@ def test_resizing_keeps_focus_selection_and_keyboard_actions(
     assert languages == ["ti"]
 
 
-@pytest.mark.parametrize(("language", "selected"), [("zh", 0), ("en", 2)])
+def test_preferred_widths_accommodate_long_captions_and_a_narrow_window(
+    bar: NavigationBar, qapp: QApplication
+) -> None:
+    host = bar.window()
+    host.resize(1896, bar.sizeHint().height())
+    bar.present_user("Morgan Alvarez", "Operator")
+    qapp.processEvents()
+    widths = tuple(button.width() for button in bar.buttons)
+    assert all(
+        width >= preferred
+        for width, preferred in zip(widths, (110, 124, 142, 128, 128), strict=True)
+    )
+    assert bar.user.width() == 192
+    assert bar.language.width() == 112
+    button = bar.buttons[1]
+    button.setText("An unusually long localized destination")
+    qapp.processEvents()
+    assert button.width() > widths[1]
+    host.resize(760, host.height())
+    qapp.processEvents()
+    assert bar.user.width() < 192 and bar.user.text().endswith("…")
+    assert bar.language.minimumWidth() <= bar.language.width() < 112
+    assert bar.user.accessibleName() == "Morgan Alvarez · Operator"
+    host.resize(1896, host.height())
+    qapp.processEvents()
+    assert bar.user.text() == "Morgan Alvarez"
+
+
+@pytest.mark.parametrize(("language", "selected"), [("zh", 0), ("en", 2), ("lzh", 3)])
 def test_painted_icon_and_caption_are_centered_together(
     bar: NavigationBar, qapp: QApplication, language: Language, selected: int
 ) -> None:
     bar.window().resize(1056, bar.sizeHint().height())
+    set_window_language(bar.window(), language)
     bar.present(language, "dark", selected)
     qapp.processEvents()
     for button in bar.buttons:
@@ -238,10 +272,28 @@ def test_pointer_leaves_no_focus_border_but_tab_and_check_remain_visible(
     qapp.processEvents()
     assert button.hasFocus() and button.grab().toImage() == ordinary
     page = bar.buttons[1]
+    # Exercise styles that draw a border for any supplied HasFocus state.
+    host = bar.window()
+    host.setStyleSheet(
+        host.styleSheet()
+        + 'QFrame#navigation QPushButton[iconAlignment="center"]:focus'
+        + " { border: 2px solid magenta; }"
+    )
     unchecked = page.grab().toImage()
     QTest.mouseClick(page, Qt.MouseButton.LeftButton)
     QTest.mouseMove(bar.buttons[0])
-    assert page.isChecked() and page.grab().toImage() != unchecked
+    pointer = page.grab().toImage()
+    assert page.hasFocus() and page.isChecked() and pointer != unchecked
+    bar.user.setFocus()
+    assert page.grab().toImage() == pointer
+    QTest.keyClick(bar.user, Qt.Key.Key_Backtab)
+    assert page.hasFocus() and page.grab().toImage() != pointer
+    QTest.mouseClick(page, Qt.MouseButton.LeftButton)
+    QTest.mouseMove(bar.buttons[0])
+    assert page.isChecked() and page.grab().toImage() == pointer
+    QTest.keyClick(page, Qt.Key.Key_Right)
+    QTest.keyClick(bar.buttons[2], Qt.Key.Key_Left)
+    assert page.hasFocus() and page.isChecked() and page.grab().toImage() != pointer
 
 
 def test_short_dropdown_shows_all_choices_and_long_list_still_scrolls(

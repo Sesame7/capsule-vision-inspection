@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QWidget,
 )
 from tests.support.application import FakeSession, prepared
@@ -1379,6 +1381,25 @@ def test_account_table_metadata_selection_and_readonly_contract(
     item = users.table.item(row, 3)
     assert item is not None
     assert item.text() == admin.last_login_utc.astimezone().strftime("%Y-%m-%d %H:%M")
+    for language in ("lzh", "en"):
+        window.set_language(language)
+        QApplication.processEvents()
+        assert users.selected() == admin
+        for column in range(4):
+            heading = users.table.horizontalHeaderItem(column)
+            edge = (
+                Qt.AlignmentFlag.AlignRight
+                if language == "lzh" and column != 3
+                else Qt.AlignmentFlag.AlignLeft
+            )
+            assert heading is not None and heading.textAlignment() & edge
+        option = QStyleOptionViewItem()
+        option.initFrom(users.table)
+        delegate = users.table.itemDelegateForColumn(3)
+        assert isinstance(delegate, QStyledItemDelegate)
+        delegate.initStyleOption(option, users.table.model().index(row, 3))
+        assert option.direction == Qt.LayoutDirection.LeftToRight
+        assert option.text == item.text() == item.toolTip()
     worker = select(users, "Worker")
     item = users.table.item(users.table.currentRow(), 3)
     assert item is not None and worker.last_login_utc is not None

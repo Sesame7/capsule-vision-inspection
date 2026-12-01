@@ -3,6 +3,7 @@
 from typing import Literal
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QStyle, QStyleOptionTab, QTabBar, QTabWidget
 
 from capsule_vision.localization.catalog import text
@@ -11,7 +12,7 @@ from capsule_vision.localization.languages import Language
 from .history_event_table import RecordsPage
 from .history_page import HistoryPage
 from .records_filters import RecordsFilters
-from .style import production_icon, shell_icon, theme_colors
+from .style import production_icon, shell_icon, show_keyboard_focus, theme_colors
 
 type RecordsTab = Literal["batches", "cycles", "ng_capsules", "audit", "alarms"]
 
@@ -30,8 +31,21 @@ _PRESENTATION = {
 
 
 class _RecordsTabBar(QTabBar):
+    def tabSizeHint(self, index: int) -> QSize:
+        return super().tabSizeHint(index).expandedTo(QSize(132, 0))
+
+    def minimumTabSizeHint(self, index: int) -> QSize:
+        return QSize(80, super().tabSizeHint(index).height())
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        super().keyPressEvent(event)
+        if event.isAccepted() and self.hasFocus():
+            show_keyboard_focus(self)
+
     def initStyleOption(self, option: QStyleOptionTab, index: int) -> None:
         super().initStyleOption(option, index)
+        if not option.state & QStyle.StateFlag.State_KeyboardFocusChange:
+            option.state &= ~QStyle.StateFlag.State_HasFocus
         rect = self.style().subElementRect(
             QStyle.SubElement.SE_TabBarTabText, option, self
         )

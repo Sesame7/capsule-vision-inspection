@@ -17,7 +17,10 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
+    QStyle,
     QStyledItemDelegate,
+    QStyleOptionButton,
+    QStyleOptionTab,
     QStyleOptionViewItem,
     QTreeView,
 )
@@ -37,7 +40,30 @@ from capsule_vision.ui.direction import LTR, RTL, file_dialog_options, technical
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_review_window import HistoryReviewWindow
 from capsule_vision.ui.identity_controls import DisableDialog
+from capsule_vision.ui.shell import LanguageSelector
 from capsule_vision.ui.style import theme_colors
+
+
+def select_popup_language(selector: LanguageSelector, language: Language) -> None:
+    selector.setFocus()
+    QTest.keyClick(selector, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+    view = selector.view()
+    until(view.window().isVisible)
+    if language == "en":
+        QTest.keyClick(view, Qt.Key.Key_Home)
+        QTest.keyClick(view, Qt.Key.Key_Down)
+        QTest.keyClick(view, Qt.Key.Key_Down)
+    else:
+        QTest.keyClick(view, Qt.Key.Key_End)
+        QTest.keyClick(view, Qt.Key.Key_Up)
+        assert (
+            view.currentIndex().data(Qt.ItemDataRole.UserRole)
+            == languages.LANGUAGE_DISPLAY_ORDER[-2]
+        )
+        QTest.keyClick(view, Qt.Key.Key_Down)
+    assert view.currentIndex().data(Qt.ItemDataRole.UserRole) == language
+    QTest.keyClick(view, Qt.Key.Key_Return)
+    assert not view.window().isVisible() and selector.currentData() == language
 
 
 def test_released_languages_and_reserved_directions() -> None:
@@ -83,13 +109,23 @@ def test_window_direction_and_technical_edit_round_trip(
             viewer = HistoryReviewWindow(reader)
             try:
                 viewer.show()
-                main.language_selector.activated.emit(
-                    main.language_selector.findData(language)
-                )
+                select_popup_language(main.language_selector, language)
                 qapp.processEvents()
                 assert main.layoutDirection() == RTL and viewer.layoutDirection() == LTR
                 assert qapp.layoutDirection() == desktop
                 assert all(a.x() > b.x() for a, b in pairwise(main.navigation))
+                main.activateWindow()
+                until(main.isActiveWindow)
+                QTest.mouseClick(main.navigation[0], Qt.MouseButton.LeftButton)
+                assert main.navigation[0].hasFocus()
+                QTest.keyClick(main.navigation[0], Qt.Key.Key_Left)
+                next_page = main.navigation[1]
+                button = QStyleOptionButton()
+                next_page.initStyleOption(button)
+                assert main.pages.currentIndex() == 1 and next_page.hasFocus()
+                assert button.state & QStyle.StateFlag.State_KeyboardFocusChange
+                QTest.keyClick(next_page, Qt.Key.Key_Right)
+                assert main.pages.currentIndex() == 0 and main.navigation[0].hasFocus()
                 player = main.operation_group
                 buttons = [main.buttons[k] for k in ("operation", "pause", "stop")]
                 assert player.mapTo(main, QPoint()).x() > main.width() // 2
@@ -118,20 +154,58 @@ def test_window_direction_and_technical_edit_round_trip(
                 assert technical_run(raw, language) == "\u2066" + raw + "\u2069"
 
                 saved = data.preferences.read_bytes()
-                viewer.language_selector.activated.emit(
-                    viewer.language_selector.findData(language)
-                )
+                select_popup_language(viewer.language_selector, language)
                 assert viewer.language_selector.currentData() == language
                 assert data.preferences.read_bytes() == saved
                 tabs = viewer.tabs.tabBar()
+                viewer.activateWindow()
+                until(viewer.isActiveWindow)
                 tabs.setFocus()
+                QTest.keyClick(tabs, Qt.Key.Key_Tab)
+                following = qapp.focusWidget()
+                assert following is not None and following is not tabs
+                QTest.keyClick(following, Qt.Key.Key_Backtab)
                 QTest.keyClick(tabs, Qt.Key.Key_Left)
                 assert viewer.tabs.currentWidget() is viewer.ng_capsules
                 assert tabs.tabRect(0).left() > tabs.tabRect(1).right()
+                option = QStyleOptionTab()
+                tabs.initStyleOption(option, 1)
+                assert (
+                    tabs.hasFocus() and option.state & QStyle.StateFlag.State_HasFocus
+                )
+                QTest.mouseClick(
+                    tabs, Qt.MouseButton.LeftButton, pos=tabs.tabRect(1).center()
+                )
+                tabs.initStyleOption(option, 1)
+                assert (
+                    tabs.hasFocus()
+                    and not option.state & QStyle.StateFlag.State_HasFocus
+                )
+                QTest.keyClick(tabs, Qt.Key.Key_Right)
+                QTest.keyClick(tabs, Qt.Key.Key_Left)
+                tabs.initStyleOption(option, 1)
+                assert option.state & QStyle.StateFlag.State_HasFocus
+                assert viewer.tabs.currentWidget() is viewer.ng_capsules
                 assert viewer.ng_capsules.gallery.layoutDirection() == LTR
                 assert viewer.inspection.channels.layoutDirection() == LTR
                 records = viewer.ng_capsules.table
                 until(lambda: records.rowCount() > 0)
+                left, right = Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignRight
+                for table, edges in (
+                    (records, (left, right, right, left, left)),
+                    (
+                        viewer.inspection.cycles,
+                        (left, Qt.AlignmentFlag.AlignHCenter, left, right, right),
+                    ),
+                    (viewer.alarms.table, (left, right, right, right, right)),
+                ):
+                    for column, edge in enumerate(edges):
+                        heading = table.horizontalHeaderItem(column)
+                        assert heading is not None and heading.textAlignment() & edge
+                batch_heading = viewer.batches.table.headerItem()
+                assert batch_heading.textAlignment(0) & right
+                assert batch_heading.textAlignment(1) & left
+                assert batch_heading.textAlignment(4) & right
                 cell = records.model().index(0, 0)
                 value = cell.data(Qt.ItemDataRole.DisplayRole)
                 option = QStyleOptionViewItem()
@@ -165,6 +239,13 @@ def test_window_direction_and_technical_edit_round_trip(
                 viewer.language_selector.showPopup()
                 popup = viewer.language_selector.view().window()
                 assert popup.isVisible() and popup.layoutDirection() == RTL
+                available = viewer.language_selector.screen().availableGeometry()
+                anchor = viewer.language_selector.mapToGlobal(QPoint())
+                assert available.contains(popup.frameGeometry())
+                assert popup.frameGeometry().left() == max(
+                    available.left(),
+                    min(anchor.x(), available.right() - popup.width() + 1),
+                )
                 QTest.keyClick(viewer.language_selector.view(), Qt.Key.Key_Escape)
                 until(lambda: not popup.isVisible())
                 confirmation = DisableDialog(
@@ -205,7 +286,10 @@ def test_window_direction_and_technical_edit_round_trip(
                 assert all(a.x() < b.x() for a, b in pairwise(main.navigation))
                 QTest.keyClick(dialog, Qt.Key.Key_Escape)
                 assert not dialog.isVisible()
-                viewer.set_language("en")
+                select_popup_language(viewer.language_selector, "en")
+                for selector in (main.language_selector, viewer.language_selector):
+                    select_popup_language(selector, language)
+                    select_popup_language(selector, "en")
                 assert (
                     viewer.tabs.currentWidget() is viewer.ng_capsules
                     and tabs.tabRect(0).x() < tabs.tabRect(1).x()

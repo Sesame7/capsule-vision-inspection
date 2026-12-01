@@ -11,8 +11,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QStyle,
+    QStyledItemDelegate,
     QStyleOptionComboBox,
     QStyleOptionComplex,
+    QStyleOptionViewItem,
     QStylePainter,
     QToolTip,
     QWidget,
@@ -47,6 +49,7 @@ from capsule_vision.localization.languages import (
     LANGUAGE_NAMES,
     LANGUAGES,
     Language,
+    layout_direction,
 )
 from capsule_vision.ui.main_window import MainWindow
 from capsule_vision.ui.shell import PAGE_CAPTIONS, StatusBar
@@ -581,14 +584,26 @@ def test_language_popup_retains_all_native_names_within_available_screen(
 ) -> None:
     window, _ = screen
     window.resize(width, 1017)
+    window.set_language("lzh" if width == 1080 else "en")
     QApplication.processEvents()
     selector = window.language_selector
     selected = selector.currentData()
     application = window.bridge.application.snapshot()
-    assert selector.count() == selector.maxVisibleItems() == len(LANGUAGES)
+    divider = selector.findData("lzh") - 1
+    assert selector.count() == selector.maxVisibleItems() == len(LANGUAGES) + 1
+    entries: list[tuple[str, str | None]] = [
+        (LANGUAGE_NAMES[language], language) for language in LANGUAGE_DISPLAY_ORDER
+    ]
+    entries.insert(divider, ("", None))
     assert [
         (selector.itemText(i), selector.itemData(i)) for i in range(selector.count())
-    ] == [(LANGUAGE_NAMES[language], language) for language in LANGUAGE_DISPLAY_ORDER]
+    ] == entries
+    separator = selector.model().index(divider, 0)
+    assert separator.data(Qt.ItemDataRole.AccessibleDescriptionRole) == "separator"
+    assert not separator.flags() & (
+        Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+    )
+    assert selector.itemIcon(divider).isNull()
     selector.showPopup()
     try:
         QApplication.processEvents()
@@ -598,6 +613,22 @@ def test_language_popup_retains_all_native_names_within_available_screen(
         assert popup.screen().availableGeometry().contains(popup.frameGeometry())
         for row in range(selector.count()):
             index = selector.model().index(row, 0)
+            if row != divider:
+                delegate = view.itemDelegateForIndex(index)
+                assert isinstance(delegate, QStyledItemDelegate)
+                option = QStyleOptionViewItem()
+                option.initFrom(view)
+                delegate.initStyleOption(option, index)
+                rtl = layout_direction(selector.itemData(row)) == "rtl"
+                assert (option.direction == Qt.LayoutDirection.RightToLeft) == rtl
+                edge = (
+                    Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft
+                )
+                assert option.displayAlignment & edge
+                assert option.displayAlignment & Qt.AlignmentFlag.AlignAbsolute
+                assert (
+                    option.text == selector.itemText(row) and not option.icon.isNull()
+                )
             view.scrollTo(index)
             QApplication.processEvents()
             rect = view.visualRect(index)
@@ -619,10 +650,23 @@ def test_language_popup_retains_all_native_names_within_available_screen(
         selector.hidePopup()
     selector.showPopup()
     QTest.keyClick(selector.view(), Qt.Key.Key_End)
+    view = selector.view()
+    hit = view.visualRect(separator).center()
+    assert view.indexAt(hit) == separator
+    QTest.mouseMove(view.viewport(), hit)
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=hit)
+    assert view.window().isVisible() and selector.currentData() == selected
     QTest.keyClick(selector.view(), Qt.Key.Key_Return)
     QApplication.processEvents()
-    assert selector.currentData() == "km" and window.language == "km"
+    assert selector.currentData() == "lzh" and window.language == "lzh"
     assert window.bridge.application.snapshot() == application
+
+
+def set_work_area(monkeypatch: pytest.MonkeyPatch, bounds: QRect) -> None:
+    def available_geometry(_screen: QScreen) -> QRect:
+        return bounds
+
+    monkeypatch.setattr(QScreen, "availableGeometry", available_geometry)
 
 
 @pytest.mark.parametrize("height", [500, 1040, 1857])
@@ -635,11 +679,8 @@ def test_language_popup_uses_available_work_area_before_scrolling(
     selector = window.language_selector
     bounds = QRect(0, 0, selector.screen().availableGeometry().width(), height)
 
-    def work_area(_screen: QScreen) -> QRect:
-        return bounds
-
     with monkeypatch.context() as patch:
-        patch.setattr(QScreen, "availableGeometry", work_area)
+        set_work_area(patch, bounds)
         selector.showPopup()
         QApplication.processEvents()
         try:
@@ -661,6 +702,123 @@ def test_language_popup_uses_available_work_area_before_scrolling(
                 assert view.viewport().rect().contains(view.visualRect(index)), row
         finally:
             selector.hidePopup()
+
+
+def test_language_popup_follows_the_selector_after_switches_and_window_moves(
+    screen: tuple[MainWindow, FakeSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = screen
+    selector = window.language_selector
+    work = selector.screen().availableGeometry().adjusted(50, 35, -50, -35)
+    set_work_area(monkeypatch, work)
+    window.resize(1080, 800)
+    window.set_language("en")
+    for language, choice, position, below in (
+        ("en", "lzh", work.topRight() + QPoint(-160, 55), True),
+        ("lzh", "en", work.topLeft() + QPoint(70, 55), True),
+        ("en", None, work.bottomRight() + QPoint(-220, -110), False),
+    ):
+        QApplication.processEvents()
+        window.move(window.pos() + position - selector.mapToGlobal(QPoint()))
+        QApplication.processEvents()
+        anchor = QRect(selector.mapToGlobal(QPoint()), selector.size())
+        for repeat in range(2):
+            assert window.language == language
+            selector.showPopup()
+            QApplication.processEvents()
+            view = selector.view()
+            popup = view.window()
+            frame = popup.frameGeometry()
+            assert popup.isVisible() and work.contains(frame)
+            if language == "en":
+                assert frame.right() == anchor.right()
+            else:
+                assert frame.left() == anchor.left()
+            if below:
+                assert frame.top() == anchor.bottom() + 1
+            else:
+                assert frame.bottom() == anchor.top() - 1
+            if repeat and choice:
+                QTest.keyClick(view, Qt.Key.Key_Home)
+                for _ in range(LANGUAGE_DISPLAY_ORDER.index(choice)):
+                    QTest.keyClick(view, Qt.Key.Key_Down)
+                QTest.keyClick(view, Qt.Key.Key_Return)
+                assert window.language == selector.currentData() == choice
+            else:
+                QTest.keyClick(view, Qt.Key.Key_End)
+                last = selector.model().index(selector.count() - 1, 0)
+                assert view.currentIndex() == last
+                assert view.viewport().rect().contains(view.visualRect(last).center())
+                QTest.keyClick(view, Qt.Key.Key_Escape)
+                assert selector.currentData() == language
+            assert not popup.isVisible()
+
+
+def test_language_popup_can_reopen_before_the_language_layout_event(
+    screen: tuple[MainWindow, FakeSession],
+) -> None:
+    window, _ = screen
+    selector = window.language_selector
+    work = selector.screen().availableGeometry()
+    window.resize(*Style.minimum)
+    for language in ("en", "lzh", "en"):
+        # Keep the selector on screen even when the test screen is narrower
+        # than the application's minimum window width.
+        x = (
+            work.left() + 35
+            if language == "lzh"
+            else work.right() - window.width() - 35
+        )
+        window.move(x, work.top() + 35)
+        QApplication.processEvents()
+        window.set_language(language)
+        QTest.keyClick(selector, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+        QApplication.processEvents()
+        popup = selector.view().window()
+        frame = popup.frameGeometry()
+        anchor = QRect(selector.mapToGlobal(QPoint()), selector.size())
+        assert work.contains(anchor)
+        assert popup.isVisible() and work.contains(frame)
+        if language == "lzh":
+            assert frame.left() == anchor.left()
+        else:
+            assert frame.right() == anchor.right()
+        assert frame.top() == anchor.bottom() + 1
+        QTest.keyClick(selector.view(), Qt.Key.Key_Escape)
+
+
+@pytest.mark.parametrize("language", ["en", "lzh"])
+def test_language_popup_clamps_at_the_work_area_edge(
+    screen: tuple[MainWindow, FakeSession],
+    monkeypatch: pytest.MonkeyPatch,
+    language: Language,
+) -> None:
+    window, _ = screen
+    window.set_language(language)
+    QApplication.processEvents()
+    selector = window.language_selector
+    work = selector.screen().availableGeometry().adjusted(50, 35, -50, -35)
+    x = (
+        work.right() - selector.width() - 6
+        if selector.isRightToLeft()
+        else work.left() + 6
+    )
+    position = QPoint(x, work.top() + 65)
+    window.move(window.pos() + position - selector.mapToGlobal(QPoint()))
+    QApplication.processEvents()
+    anchor = QRect(selector.mapToGlobal(QPoint()), selector.size())
+    set_work_area(monkeypatch, work)
+    selector.showPopup()
+    try:
+        QApplication.processEvents()
+        frame = selector.view().window().frameGeometry()
+        assert work.contains(frame) and frame.top() == anchor.bottom() + 1
+        if selector.isRightToLeft():
+            assert frame.right() == work.right()
+        else:
+            assert frame.left() == work.left()
+    finally:
+        selector.hidePopup()
 
 
 @pytest.mark.parametrize("outcome", [ReportOutcome.ACKNOWLEDGED, ReportOutcome.FAILED])

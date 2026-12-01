@@ -1,7 +1,27 @@
 """Shared navigation and compact status presentation, without runtime ownership."""
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal, Slot
-from PySide6.QtGui import QPaintEvent, QPalette, QResizeEvent
+from itertools import groupby
+
+from PySide6.QtCore import (
+    QEvent,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QPoint,
+    QRect,
+    QSize,
+    Qt,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import (
+    QGuiApplication,
+    QKeyEvent,
+    QMouseEvent,
+    QPaintEvent,
+    QPalette,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -11,8 +31,10 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QStyle,
+    QStyledItemDelegate,
     QStyleOptionButton,
     QStyleOptionComboBox,
+    QStyleOptionViewItem,
     QStylePainter,
     QWidget,
 )
@@ -20,7 +42,14 @@ from PySide6.QtWidgets import (
 from capsule_vision.localization import languages as language_identity
 from capsule_vision.localization.catalog import text
 
-from .style import Style, Theme, navigation_icon, shell_icon, theme_colors
+from .style import (
+    Style,
+    Theme,
+    navigation_icon,
+    shell_icon,
+    show_keyboard_focus,
+    theme_colors,
+)
 
 # The keys are the stable page stack identities, in navigation order.
 PAGE_CAPTIONS = {
@@ -31,6 +60,13 @@ PAGE_CAPTIONS = {
     "page_vision": "nav_cameras",
 }
 PAGES = tuple(PAGE_CAPTIONS)
+_PREFERRED_PAGE_WIDTHS = {
+    "page_production": 110,
+    "page_recipe": 124,
+    "page_communication": 142,
+    "page_history": 128,
+    "page_vision": 128,
+}
 
 
 class ElidedLabel(QLabel):
@@ -57,18 +93,69 @@ class ElidedLabel(QLabel):
         )
 
 
+class _LanguageItem(QStyledItemDelegate):
+    def initStyleOption(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        super().initStyleOption(option, index)
+        # The native item style places the globe at the entry's leading edge.
+        option.direction = (
+            Qt.LayoutDirection.RightToLeft
+            if option.displayAlignment & Qt.AlignmentFlag.AlignRight
+            else Qt.LayoutDirection.LeftToRight
+        )
+
+
 class LanguageSelector(QComboBox):
     """The shell's native-language picker, also used in portable review."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, preferred_width: int = Style.touch) -> None:
         super().__init__()
+        self._preferred_width = preferred_width
+        self._popup_anchor: QRect | None = None
         self.setObjectName("language")
         self.setMinimumHeight(Style.touch)
         self.setIconSize(QSize(20, 20))
-        for language in language_identity.LANGUAGE_DISPLAY_ORDER:
-            self.addItem(language_identity.LANGUAGE_NAMES[language], language)
-        self.setMaxVisibleItems(len(language_identity.LANGUAGES))
+        view = self.view()
+        entry = _LanguageItem(view)
+        for direction, languages in groupby(
+            language_identity.LANGUAGE_DISPLAY_ORDER,
+            key=language_identity.layout_direction,
+        ):
+            if self.count():
+                self.insertSeparator(self.count())
+            edge = (
+                Qt.AlignmentFlag.AlignRight
+                if direction == "rtl"
+                else Qt.AlignmentFlag.AlignLeft
+            )
+            for language in languages:
+                row = self.count()
+                self.addItem(language_identity.LANGUAGE_NAMES[language], language)
+                self.setItemData(
+                    row,
+                    edge
+                    | Qt.AlignmentFlag.AlignAbsolute
+                    | Qt.AlignmentFlag.AlignVCenter,
+                    Qt.ItemDataRole.TextAlignmentRole,
+                )
+                view.setItemDelegateForRow(row, entry)
+        view.viewport().installEventFilter(self)
+        self.setMaxVisibleItems(self.count())
         self._size_caption()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # Qt commits the highlighted row on release even when the pointer
+        # lands on the disabled divider and the highlight stayed on a name.
+        if event.type() == QEvent.Type.MouseButtonRelease and isinstance(
+            event, QMouseEvent
+        ):
+            view = self.view()
+            if watched is view.viewport():
+                index = view.indexAt(event.position().toPoint())
+                if index.data(Qt.ItemDataRole.AccessibleDescriptionRole) == "separator":
+                    return True
+        return super().eventFilter(watched, event)
 
     def _size_caption(self) -> None:
         self.ensurePolished()
@@ -83,16 +170,15 @@ class LanguageSelector(QComboBox):
         caption = language_identity.LANGUAGE_LABELS.get(
             str(self.currentData()), self.currentText()
         )
-        self.setFixedWidth(
-            max(
-                Style.touch,
-                self.width()
-                - field.width()
-                + self.iconSize().width()
-                + self.fontMetrics().horizontalAdvance(caption)
-                + 10,
-            )
+        width = (
+            self.width()
+            - field.width()
+            + self.iconSize().width()
+            + self.fontMetrics().horizontalAdvance(caption)
+            + 10
         )
+        self.setMinimumWidth(max(Style.touch, width))
+        self.setMaximumWidth(max(self._preferred_width, self.minimumWidth()))
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -104,57 +190,64 @@ class LanguageSelector(QComboBox):
         self._size_caption()
         icon = shell_icon("globe", theme_colors(self).primary)
         for index in range(self.count()):
-            self.setItemIcon(index, icon)
+            if self.itemData(index) is not None:
+                self.setItemIcon(index, icon)
         caption = text("interface_language", language)
         self.setToolTip(f"{caption} · {language_identity.LANGUAGE_NAMES[language]}")
         self.setAccessibleName(caption)
 
+    def initStyleOption(self, option: QStyleOptionComboBox) -> None:
+        super().initStyleOption(option)
+        if self._popup_anchor is not None:
+            option.rect = self._popup_anchor
+
     def showPopup(self) -> None:
-        # The closed control is deliberately narrower than the native names.
-        # Keep the native view/model and its keyboard/scroll behavior.
+        if not self.count():
+            return
+        # A keyboard reopen can precede the header's pending RTL layout pass.
+        parent = self.parentWidget()
+        if parent is not None and (layout := parent.layout()) is not None:
+            layout.activate()
         view = self.view()
         popup = view.window()
-        available = self.screen().availableGeometry()
-        popup.setMinimumWidth(
-            min(
-                max(
-                    self.fontMetrics().horizontalAdvance(self.itemText(index))
-                    for index in range(self.count())
-                )
-                + 60,
-                available.width(),
-            )
+        anchor = QRect(self.mapToGlobal(QPoint()), self.size())
+        screen = QGuiApplication.screenAt(anchor.center()) or self.screen()
+        work = screen.availableGeometry()
+        names_width = max(
+            self.fontMetrics().horizontalAdvance(self.itemText(i))
+            for i in range(self.count())
         )
-        super().showPopup()
-        # Windows may place the list against full screen geometry, including
-        # the taskbar. Use the actual work area and all available row space.
-        handle = popup.windowHandle()
-        rows_height = sum(view.sizeHintForRow(i) for i in range(self.count()))
-        overhead = popup.height() - view.viewport().height()
-        margins = handle.frameMargins()
-        popup.resize(
-            min(popup.width(), available.width() - margins.left() - margins.right()),
-            min(
-                rows_height + overhead,
-                available.height() - margins.top() - margins.bottom(),
-            ),
+        width = min(work.width(), max(anchor.width(), names_width + 60))
+        margins = popup.contentsMargins() + view.contentsMargins()
+        height = (
+            sum(view.sizeHintForRow(i) for i in range(self.count()))
+            + margins.top()
+            + margins.bottom()
         )
-        frame = handle.frameGeometry()
-        # Native resize events may still be queued; use the requested widget
-        # size rather than the handle's previous dimensions for placement.
-        frame.setSize(
-            QSize(
-                popup.width() + margins.left() + margins.right(),
-                popup.height() + margins.top() + margins.bottom(),
-            )
+
+        below = QRect(work)
+        below.setTop(max(work.top(), anchor.bottom() + 1))
+        above = QRect(work)
+        above.setBottom(min(work.bottom(), anchor.top() - 1))
+        open_below = below.height() >= height or below.height() >= above.height()
+        space = below if open_below else above
+        if space.isEmpty():
+            space = work
+        height = min(height, space.height())
+        top = space.top() if open_below else space.bottom() - height + 1
+        left = anchor.left() if self.isRightToLeft() else anchor.right() - width + 1
+        left = max(work.left(), min(left, work.right() - width + 1))
+        # Give Qt the final viewport before it scrolls to the highlighted row.
+        popup.setFixedSize(width, height)
+        # Qt starts its popup and opening animation at the style rectangle's
+        # inclusive lower edge, in selector coordinates.
+        self._popup_anchor = QRect(
+            QPoint(left, top) - anchor.topLeft(), QSize(width, 1)
         )
-        left = max(
-            available.left(), min(frame.left(), available.right() - frame.width() + 1)
-        )
-        top = max(
-            available.top(), min(frame.top(), available.bottom() - frame.height() + 1)
-        )
-        popup.move(QPoint(left, top))
+        try:
+            super().showPopup()
+        finally:
+            self._popup_anchor = None
 
     def paintEvent(self, event: QPaintEvent) -> None:
         option = QStyleOptionComboBox()
@@ -199,23 +292,38 @@ class LanguageSelector(QComboBox):
 
 
 class _NavigationButton(QPushButton):
-    """Native current-caption size with an elided face when space is tight."""
+    """Keep the page's preferred footprint and make room for its current caption."""
 
-    def __init__(self) -> None:
+    def __init__(self, page: str) -> None:
         super().__init__()
+        self._preferred_width = _PREFERRED_PAGE_WIDTHS.get(page, 116)
         self.setMinimumHeight(Style.touch)
         self.setCheckable(True)
         self.setProperty("iconAlignment", "center")
         self.setIconSize(QSize(20, 20))
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
 
+    def sizeHint(self) -> QSize:
+        size = super().sizeHint()
+        size.setWidth(max(self._preferred_width, size.width() + 2 * Style.small))
+        return size
+
     def minimumSizeHint(self) -> QSize:
         # Allow elision below the workstation widths without raising the shell minimum.
         return QSize(Style.touch, max(Style.touch, self.sizeHint().height()))
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        super().keyPressEvent(event)
+        # Switching pages can move focus to another button with OtherFocusReason.
+        target = self.window().focusWidget()
+        if event.isAccepted() and isinstance(target, _NavigationButton):
+            show_keyboard_focus(target)
+
     def paintEvent(self, event: QPaintEvent) -> None:
         option = QStyleOptionButton()
         self.initStyleOption(option)
+        if not option.state & QStyle.StateFlag.State_KeyboardFocusChange:
+            option.state &= ~QStyle.StateFlag.State_HasFocus
         contents = self.style().subElementRect(
             QStyle.SubElement.SE_PushButtonContents, option, self
         )
@@ -226,6 +334,38 @@ class _NavigationButton(QPushButton):
         painter = QStylePainter(self)
         painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
         painter.end()
+
+
+class _AccountButton(QPushButton):
+    def __init__(self) -> None:
+        super().__init__()
+        self._caption = ""
+        self.setObjectName("current_user")
+        self.setMinimumHeight(Style.touch)
+        self.setIconSize(QSize(20, 20))
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        return QSize(192, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(Style.touch, self.sizeHint().height())
+
+    def set_caption(self, caption: str) -> None:
+        self._caption = caption
+        self._elide()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        # Leave room for the account icon, native menu indicator and padding.
+        self.setText(
+            self.fontMetrics().elidedText(
+                self._caption, Qt.TextElideMode.ElideRight, max(0, self.width() - 64)
+            )
+        )
 
 
 class NavigationBar(QFrame):
@@ -246,23 +386,20 @@ class NavigationBar(QFrame):
         self._pages = QButtonGroup(self)
         self._pages.idClicked.connect(self._select_page)
         self.buttons: list[_NavigationButton] = []
-        for index in range(len(PAGES)):
-            button = _NavigationButton()
+        for index, page in enumerate(PAGES):
+            button = _NavigationButton(page)
             self._pages.addButton(button, index)
             row.addWidget(button)
             self.buttons.append(button)
         row.addStretch()
-        self.user = QPushButton()
-        self.user.setObjectName("current_user")
-        self.user.setMinimumHeight(Style.touch)
-        self.user.setIconSize(QSize(20, 20))
+        self.user = _AccountButton()
         row.addWidget(self.user)
         self.theme = QPushButton()
         self.theme.setFixedSize(Style.touch, Style.touch)
         self.theme.setIconSize(QSize(22, 22))
         self.theme.clicked.connect(self._request_theme)
         row.addWidget(self.theme)
-        self.language = LanguageSelector()
+        self.language = LanguageSelector(preferred_width=112)
         self.language.activated.connect(self._select_language)
         row.addWidget(self.language)
 
@@ -324,19 +461,7 @@ class NavigationBar(QFrame):
         else:
             caption = username
             full = f"{caption} · {detail}" if detail else caption
-        self.user.setFixedWidth(
-            min(
-                192,
-                max(
-                    Style.touch, self.user.fontMetrics().horizontalAdvance(caption) + 64
-                ),
-            )
-        )
-        self.user.setText(
-            self.user.fontMetrics().elidedText(
-                caption, Qt.TextElideMode.ElideRight, self.user.width() - 64
-            )
-        )
+        self.user.set_caption(caption)
         self.user.setToolTip(full)
         self.user.setAccessibleName(full)
         self.user.setIcon(shell_icon("user", theme_colors(self).primary))

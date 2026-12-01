@@ -51,6 +51,59 @@ def assert_player_fit(window: MainWindow) -> None:
     )
 
 
+@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
+@pytest.mark.parametrize("language", ["en", "zh", "lzh"])
+def test_batch_anchor_player_size_and_metric_grouping(
+    screen: tuple[MainWindow, FakeSession],
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    language: Language,
+    size: tuple[int, int],
+) -> None:
+    window, _ = screen
+    window.resize(*size)
+    window.set_language(language)
+    baseline = window.bridge.application.snapshot()
+    monkeypatch.setattr(window.bridge.application, "snapshot", lambda: window.snapshot)
+    card = window.batch_group
+    widths: list[int] = []
+    for batch_id in ("LOT-7", "LOT-2026-12-02-LINE-B-SHIFT-02-CAPSULE-1843", "LOT-7"):
+        window.bridge.snapshot_changed.emit(replace(baseline, batch_id=batch_id))
+        qapp.processEvents()
+        assert card.mapTo(window.summary, QPoint()).x() == (
+            window.summary.contentsRect().left()
+            + window.summary_layout.contentsMargins().left()
+        )
+        assert card.toolTip() == card.accessibleName() == window.batch_label.toolTip()
+        assert window.batch_label.accessibleName().endswith(batch_id)
+        assert (
+            window.batch_label.text() == batch_id
+            or window.batch_label.text().endswith("…")
+        )
+        widths.append(card.width())
+    assert widths[0] == widths[2] < widths[1]
+    assert_player_fit(window)
+    assert window.buttons["operation"].size().toTuple() == (120, 60)
+    for key, (value, caption) in window.metrics.items():
+        icon = window.metric_icons[key]
+        icon_box = QRect(icon.mapTo(window.metrics_frame, QPoint()), icon.size())
+        assert value.layoutDirection() == Qt.LayoutDirection.LeftToRight
+        for label in (caption, value):
+            ink = (
+                label.fontMetrics()
+                .boundingRect(
+                    label.contentsRect(), int(label.alignment()), label.text()
+                )
+                .translated(label.mapTo(window.metrics_frame, QPoint()))
+            )
+            gap = (
+                icon_box.left() - ink.right() - 1
+                if window.isRightToLeft()
+                else ink.left() - icon_box.right() - 1
+            )
+            assert 0 <= gap <= Style.space + Style.small, (key, label.text(), gap)
+
+
 def test_player_focus_and_geometry_survive_navigation_changes(
     screen: tuple[MainWindow, FakeSession],
     qapp: QApplication,

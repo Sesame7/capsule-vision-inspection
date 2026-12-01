@@ -242,6 +242,12 @@ def set_service_status(
     )
 
 
+def show_keyboard_focus(widget: QWidget) -> None:
+    """Restore Qt's cue on the destination after native keyboard navigation."""
+    widget.window().setAttribute(Qt.WidgetAttribute.WA_KeyboardFocusChange)
+    widget.update()
+
+
 class _PointerFocus(QObject):
     """Leave focus and selection intact; let the native style draw keyboard cues."""
 
@@ -332,6 +338,15 @@ def stylesheet(
     file_views = ", QFileDialog QAbstractItemView" if rtl else ""
     leading = "right" if rtl else "left"
     trailing = "left" if rtl else "right"
+    # Qt's stylesheet text-align splits a mirrored push button's icon and text.
+    # Its native RTL label centers both together.
+    page_alignment = "" if rtl else "text-align: center;"
+    # Give the native account menu arrow a visible box at the mirrored content edge.
+    account_indicator = (
+        "QPushButton#current_user::menu-indicator { subcontrol-origin: content; width: 6px; height: 6px; }"
+        if rtl
+        else ""
+    )
     # Repolishing can replace a child's inherited family with the platform default.
     # Keep the shell font stack when measuring and painting navigation in either theme.
     families = (
@@ -400,11 +415,12 @@ def stylesheet(
     QPushButton#start:pressed {{ background: #4265de; }}
     QPushButton#start:disabled {{ background: {c.raised}; color: {c.secondary}; border-color: {c.border}; }}
     QFrame#navigation QPushButton {{ border: none; background: transparent; padding: 6px 10px; }}
-    QFrame#navigation QPushButton[iconAlignment="center"] {{ text-align: center; padding: 6px 2px; }}
+    QFrame#navigation QPushButton[iconAlignment="center"] {{ {page_alignment} padding: 6px 2px; }}
     QFrame#navigation QPushButton, QFrame#navigation QComboBox {{ font-family: {nav_fonts}; }}
     QFrame#navigation QPushButton:hover {{ background: {c.raised}; }}
     QFrame#navigation QPushButton:pressed {{ background: {c.selected}; }}
     QFrame#navigation QPushButton:checked {{ color: {c.accent}; background: {c.selected}; }}
+    {account_indicator}
     QPushButton[iconAlignment="leading"] {{ text-align: {leading}; }}
     QFrame#batchBadge {{ background: {c.raised}; border: 1px solid {c.border}; border-radius: 8px; }}
     QPushButton#productionBatch {{ background: transparent; border-color: transparent; }}
@@ -412,7 +428,7 @@ def stylesheet(
     QFrame#navigation QComboBox {{ padding: 5px 8px; }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
     QComboBox {{ combobox-popup: 0; qproperty-maxVisibleItems: 24; }}
-    QComboBox#language {{ qproperty-maxVisibleItems: {len(language_identity.LANGUAGES)}; }}
+    QComboBox#language {{ qproperty-maxVisibleItems: {len(language_identity.LANGUAGE_DISPLAY_ORDER) + 1}; }}
     QComboBox#language::down-arrow {{ image: none; width: 0; height: 0; }}
     QComboBox#webAddress::drop-down, QComboBox#reportingMerge::drop-down, QComboBox#watchGroup::drop-down {{ width: {Style.touch}px; }}
     QComboBox#webAddress::down-arrow, QComboBox#reportingMerge::down-arrow, QComboBox#watchGroup::down-arrow {{ image: none; }}

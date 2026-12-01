@@ -3206,13 +3206,11 @@ def test_basler_start_stop_player_preserves_internal_draining_and_reporting(
             # Qt may recenter the row vertically as its header settles; player
             # slots must keep their size, alignment, order and containment.
             player = tuple(window.buttons[key] for key in ("operation", "stop"))
+            assert player[0].size().toTuple() == (120, 60)
             for button in player:
                 assert button.parentWidget() is window.operation_group
                 assert window.operation_group.rect().contains(button.geometry())
-                assert (
-                    button.y() == player[0].y()
-                    and button.height() == player[0].height()
-                )
+                assert button.y() == player[0].y() and button.size() == player[0].size()
             for left, right in zip(player, player[1:], strict=False):
                 assert left.geometry().right() < right.x()
             observed = panel.controller.reporting_snapshot()

@@ -127,3 +127,13 @@ class _TechnicalCell(QStyledItemDelegate):
 def technical_columns(view: QAbstractItemView, *columns: int) -> None:
     for column in columns:
         view.setItemDelegateForColumn(column, _TechnicalCell(view))
+
+
+def column_heading_alignment(view: QAbstractItemView, column: int) -> Qt.AlignmentFlag:
+    # Header labels take a physical edge. Match the leading edge used by the
+    # column's item delegate, including columns whose values always read LTR.
+    rtl = view.isRightToLeft() and not isinstance(
+        view.itemDelegateForColumn(column), _TechnicalCell
+    )
+    edge = Qt.AlignmentFlag.AlignRight if rtl else Qt.AlignmentFlag.AlignLeft
+    return edge | Qt.AlignmentFlag.AlignVCenter

@@ -40,7 +40,7 @@ from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
-from .direction import technical_columns
+from .direction import column_heading_alignment, technical_columns
 from .future_delivery import FutureDelivery
 from .history_event_table import RecordsPage, fit_record_columns, record_time
 from .image_tools import navigation_image_icon
@@ -244,8 +244,12 @@ class BatchesPage(RecordsPage):
             header.setText(col, caption)
             header.setToolTip(col, caption)
             header.setData(col, Qt.ItemDataRole.AccessibleTextRole, caption)
-            if col >= 4:
-                header.setTextAlignment(col, _NUMBER_ALIGN)
+            header.setTextAlignment(
+                col,
+                _NUMBER_ALIGN
+                if col >= 4
+                else column_heading_alignment(self.table, col),
+            )
         self._render()
         fit_record_columns(self.table, _COLUMNS)
 

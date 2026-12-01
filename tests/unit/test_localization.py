@@ -1549,7 +1549,6 @@ def test_display_order_is_separate_from_saved_language_identities() -> None:
         "zh",
         "zh-TW",
         "en",
-        "lzh",
         "af",
         "az-Latn",
         "id",
@@ -1611,6 +1610,7 @@ def test_display_order_is_separate_from_saved_language_identities() -> None:
         "ti",
         "am",
         "km",
+        "lzh",
     )
     assert set(LANGUAGE_DISPLAY_ORDER) == set(LANGUAGES)
     assert len(LANGUAGE_DISPLAY_ORDER) == len(set(LANGUAGE_DISPLAY_ORDER))

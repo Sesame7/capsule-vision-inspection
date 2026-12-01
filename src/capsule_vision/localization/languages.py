@@ -232,10 +232,10 @@ def _native_name_order(language: Language) -> str:
     )
 
 
-# Presentation order only: pinned choices, Latin native names, then Greek,
+# Within each direction: pinned choices, Latin native names, then Greek,
 # Cyrillic, Armenian, Georgian, Japanese, Korean, Thai, Devanagari, Bengali, Tamil, Telugu,
 # Sinhala, Ethiopic and Khmer script groups.
-_PINNED: tuple[Language, ...] = ("zh", "zh-TW", "en", "lzh")
+_PINNED: tuple[Language, ...] = ("zh", "zh-TW", "en")
 _SCRIPT_GROUPS: tuple[tuple[Language, ...], ...] = (
     ("el",),
     ("bg", "ru", "uk", "kk", "mn", "tg", "ky"),
@@ -252,7 +252,7 @@ _SCRIPT_GROUPS: tuple[tuple[Language, ...], ...] = (
     ("am", "ti"),
     ("km",),
 )
-LANGUAGE_DISPLAY_ORDER: tuple[Language, ...] = (
+_NATIVE_NAME_ORDER: tuple[Language, ...] = (
     *_PINNED,
     *sorted(
         (
@@ -268,6 +268,9 @@ LANGUAGE_DISPLAY_ORDER: tuple[Language, ...] = (
         for group in _SCRIPT_GROUPS
         for language in sorted(group, key=_native_name_order)
     ),
+)
+LANGUAGE_DISPLAY_ORDER = tuple(
+    sorted(_NATIVE_NAME_ORDER, key=lambda language: layout_direction(language) == "rtl")
 )
 
 

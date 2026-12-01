@@ -58,7 +58,7 @@ from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.localization.catalog import CAPSULE_REASON_KEYS, text
 from capsule_vision.localization.languages import Language
 
-from .direction import LTR, technical_columns, technical_run
+from .direction import LTR, column_heading_alignment, technical_columns, technical_run
 from .future_delivery import FutureDelivery
 from .history_event_table import (
     fit_record_columns,
@@ -646,8 +646,11 @@ class HistoryPage(QWidget):
             zip(_CYCLE_COLUMNS, full_headers, strict=True)
         ):
             item = QTableWidgetItem(text(key, language))
-            if column == 1:
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item.setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
+                if column == 1
+                else column_heading_alignment(self.cycles, column)
+            )
             description = text(full, language) + (
                 "\n" + text("history_clock", language) if column == 0 else ""
             )
