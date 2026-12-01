@@ -1847,6 +1847,9 @@ In four-cycle mode the same store accepts only the reporting owner's actual four
 member: at most one candidate fourth image and one eligible display image per
 camera, plus their matching fourth result evidence. Eligibility promotes only
 matching fourth pixels and clears cameras whose fourth frame is absent or invalid.
+The store validates incoming pixels and checks four-cycle eligibility under its
+lock before making the immutable copy. It copies outside the lock and checks
+current eligibility again before retaining the image.
 An exact fourth callback arriving late may fill its missing image; an earlier or
 later frame cannot substitute. During the next incomplete group, the previous
 eligible image keeps its fourth-frame timing and identity tooltip while the

@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 
 from capsule_vision.application import ProductionApplicationSnapshot
 from capsule_vision.communication.reporting import CompletedReportingBatch
-from capsule_vision.inference._validation import validate_image
+from capsule_vision.inference._validation import uint8_array
 from capsule_vision.inspection import CameraId, CycleId, Frame, FrameId
 from capsule_vision.inspection.models import timestamp
 from capsule_vision.inspection.production import (
@@ -95,24 +95,24 @@ class LatestDisplayFrameStore:
                 self._candidate_result = None
                 self._candidate_cycle = None
 
-    def _matched_fourth(self, frame: DisplayFrame) -> DisplayFrame | None:
+    def _fourth_camera(
+        self, frame_id: FrameId, generation: int, shape: tuple[int, ...]
+    ) -> CameraInspectionResult | None:
         result = self._eligible_result
         if (
             result is None
-            or frame.frame_id.cycle_id != result.cycle_id
-            or frame.generation != self._generation
+            or frame_id.cycle_id != result.cycle_id
+            or generation != self._generation
         ):
             return None
-        camera = next(
+        return next(
             (
                 camera
                 for camera in result.cameras
-                if camera.frame_id == frame.frame_id
-                and camera.image_shape == frame.image.shape
+                if camera.frame_id == frame_id and camera.image_shape == shape
             ),
             None,
         )
-        return replace(frame, result=camera) if camera is not None else None
 
     def complete_group(self, batch: CompletedReportingBatch) -> None:
         """Promote only matching fourth pixels. Missing cameras explicitly clear.
@@ -132,11 +132,13 @@ class LatestDisplayFrameStore:
             self._eligible_result = (
                 self._candidate_result if self._candidate_cycle == cycle else None
             )
-            self._frames = {
-                camera: matched
-                for camera, frame in self._candidate_frames.items()
-                if (matched := self._matched_fourth(frame)) is not None
-            }
+            self._frames.clear()
+            for camera, frame in self._candidate_frames.items():
+                result = self._fourth_camera(
+                    frame.frame_id, frame.generation, frame.image.shape
+                )
+                if result is not None:
+                    self._frames[camera] = replace(frame, result=result)
             self._candidate_frames.clear()
             self._candidate_result = None
             self._candidate_cycle = None
@@ -166,6 +168,38 @@ class LatestDisplayFrameStore:
             source_key=source_key,
         )
 
+    def _publication_target(
+        self, frame_id: FrameId, generation: int, shape: tuple[int, ...]
+    ) -> tuple[dict[CameraId, DisplayFrame], CameraInspectionResult | None] | None:
+        """Resolve against current state under the store lock."""
+        if generation < self._generation:
+            return None
+        target = self._frames
+        if self._four_cycle and generation == self._generation:
+            if frame_id.cycle_id == self._candidate_cycle:
+                target = self._candidate_frames
+            elif frame_id.cycle_id != self._eligible_cycle:
+                return None
+        previous = target.get(frame_id.camera_id)
+        if previous is not None and (
+            generation,
+            frame_id.cycle_id,
+            frame_id.sequence,
+        ) <= (
+            previous.generation,
+            previous.frame_id.cycle_id,
+            previous.frame_id.sequence,
+        ):
+            return None
+        result = None
+        if self._four_cycle and target is self._frames:
+            result = self._fourth_camera(frame_id, generation, shape)
+            if result is None:
+                # A late publication that fails evidence matching advances the revision.
+                self._revision += 1
+                return None
+        return target, result
+
     def publish_pixels(
         self,
         frame_id: FrameId,
@@ -181,50 +215,44 @@ class LatestDisplayFrameStore:
         aliases stay immutable for this call; the store keeps only its own copy.
         """
         timestamp(captured_at)
-        pixels = validate_image(pixels)
-        if frame_id.camera_id not in self.cameras:
-            raise ValueError("Unknown display camera")
-        if type(generation) is not int or generation < 0:
-            raise ValueError("Invalid generation")
-        # bytes backing prevents consumers from re-enabling ndarray writes.
+        # Validate even rejected inputs, without materializing a contiguous copy.
+        pixels = uint8_array(pixels)
+        if pixels.ndim != 3 or pixels.shape[2] != 3 or min(pixels.shape[:2]) <= 0:
+            raise ValueError(
+                f"Expected nonempty H x W x 3 BGR image, got {pixels.shape}"
+            )
+        with self._lock:
+            if frame_id.camera_id not in self.cameras:
+                raise ValueError("Unknown display camera")
+            if type(generation) is not int or generation < 0:
+                raise ValueError("Invalid generation")
+            if (
+                self._four_cycle
+                and self._publication_target(frame_id, generation, pixels.shape) is None
+            ):
+                return False
+
+        # tobytes packs strided views in C order. Its backing cannot be made writable.
+        pixels = np.asarray(pixels)
         image = np.frombuffer(pixels.tobytes(), dtype=np.uint8).reshape(pixels.shape)
         with self._lock:
             if frame_id.camera_id not in self.cameras:
                 raise ValueError("Unknown display camera")
-            if generation < self._generation:
+            # Completion can promote the candidate or invalidate it during the copy.
+            publication = self._publication_target(frame_id, generation, image.shape)
+            if publication is None:
                 return False
-            target = self._frames
-            if self._four_cycle and generation == self._generation:
-                if frame_id.cycle_id == self._candidate_cycle:
-                    target = self._candidate_frames
-                elif frame_id.cycle_id != self._eligible_cycle:
-                    return False
-            previous = target.get(frame_id.camera_id)
-            if previous is not None and (
-                generation,
-                frame_id.cycle_id,
-                frame_id.sequence,
-            ) <= (
-                previous.generation,
-                previous.frame_id.cycle_id,
-                previous.frame_id.sequence,
-            ):
-                return False
+            target, result = publication
             self._revision += 1
-            frame = DisplayFrame(
+            target[frame_id.camera_id] = DisplayFrame(
                 frame_id,
                 generation,
                 captured_at,
                 self._revision,
                 image,
                 source_key,
+                result,
             )
-            if self._four_cycle and target is self._frames:
-                matched = self._matched_fourth(frame)
-                if matched is None:
-                    return False
-                frame = matched
-            target[frame_id.camera_id] = frame
             return True
 
     def snapshot(self) -> DisplaySnapshot:
