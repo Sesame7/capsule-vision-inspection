@@ -35,17 +35,22 @@ and [communication](communication.md).
   used cards can stay expanded when space permits. Reserve disclosure mainly
   for advanced settings, occasional actions and secondary detail.
 - Reuse the [Qt style](../src/capsule_vision/ui/style.py) for spacing, touch
-  targets, themed icons and interaction states. Keep navigation and primary
-  actions in stable positions across languages and state changes. When space
-  is tight, wrap related controls together and keep labels with their values.
+  targets, themed icons and interaction states. Size navigation and actions for
+  the current language and reserve space for alternate action states. Mirror ordinary tabs, forms, tables, menus and navigation icons
+  in the window’s reading direction. Keep the Production player on the physical
+  right in action order. Preserve camera positions, channels, exposure indicators,
+  image axes and NG gallery geometry. When space is tight, wrap related controls
+  together and keep labels with their values.
 - Design for the two [workstation profiles](field-ui-validation.md#native-screenshots-and-geometry)
   with normal application fonts. Prefer native Qt layout and ordinary elision.
   Add custom sizing only for a demonstrated need on those profiles.
 
 ## Localization and accessibility
 
-Use the existing catalog for complete phrases. Preserve stored names and
-identifiers. Give shortened captions and icon-only actions full localized
+Use Qt's native text layout. Display technical fields and cells in LTR, and isolate
+complete inline technical expressions in translated text. Keep editable values,
+clipboard contents and evidence in their original form. Use the existing
+catalog for complete phrases. Preserve stored names and identifiers. Give shortened captions and icon-only actions full localized
 accessible names. Preserve touch and keyboard access, visible focus and
 selection in both themes. Make decision-critical information available without
 hover. When text is elided, retain the full value in its tooltip and accessible

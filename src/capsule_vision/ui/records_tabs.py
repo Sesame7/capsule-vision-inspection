@@ -30,23 +30,14 @@ _PRESENTATION = {
 
 
 class _RecordsTabBar(QTabBar):
-    def tabSizeHint(self, index: int) -> QSize:
-        return QSize(132, super().tabSizeHint(index).height())
-
-    def minimumTabSizeHint(self, index: int) -> QSize:
-        return QSize(80, self.tabSizeHint(index).height())
-
     def initStyleOption(self, option: QStyleOptionTab, index: int) -> None:
         super().initStyleOption(option, index)
-        text_rect = self.style().subElementRect(
+        rect = self.style().subElementRect(
             QStyle.SubElement.SE_TabBarTabText, option, self
         )
-        inset = (
-            text_rect.width() - option.fontMetrics.horizontalAdvance(option.text)
-        ) // 2
-        # The native tab style adds four pixels beside each occupied side slot.
-        # Reserve equal space there so it centers the icon and the elided text together.
+        inset = (rect.width() - option.fontMetrics.horizontalAdvance(option.text)) // 2
         if inset > 4:
+            # Balance the native icon and label inside the styled, rounded tab.
             option.leftButtonSize = option.rightButtonSize = QSize(
                 inset - 4, option.iconSize.height()
             )

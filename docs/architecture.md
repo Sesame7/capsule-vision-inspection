@@ -1028,12 +1028,10 @@ automatic VACUUM or image deletion.
 Records opens on **Batches**, followed by **NG**, **Cycles**, **Audit** and
 **Alarms**. The NG tab pairs a capsule outline with the same caption in every
 language. Its tooltip and accessible name give the full localized name for NG
-Capsules. Both normal and portable Records center each icon and caption in a
-132-logical-pixel tab slot, including a four-pixel gutter. Each rounded tab has
-its own border, with the page background visible in the gutters. The slots
-share a smaller width when space is tight, and long captions elide.
+Capsules. Both window owners use native tabs in reading order. Their widths follow the
+current icons and captions, with four-pixel gutters and elision under constraint.
 All roles can browse the first three tabs. Cycles identifies Inspection History
-in its tooltip and accessible name. The upper-right Records action pairs the
+in its tooltip and accessible name. The trailing Records action pairs the
 export icon with **PDF**. Its tooltip and accessible name identify the report and
 its scope. Batches exports the selected Batch's complete Production Report. NG
 exports the complete Defect Classification Report for the selected final-NG
@@ -1042,12 +1040,12 @@ entries, unbatched capsules and empty selections disable NG export. Cycles has
 no export action. Audit and Alarms export their effective record filters at
 their respective roles.
 
-The button keeps the same size and position across languages and states on the
-four export tabs. During export it shows a localized **Cancel** action. Its
-tooltip and accessible name continue to identify the initiating report and
+The four export tabs reserve room for PDF and Cancel in the current language.
+During export the action shows a localized **Cancel** caption. Its tooltip
+and accessible name continue to identify the initiating report and
 scope as the operator browses or switches language.
 
-Each tab keeps paging and Refresh together at the right of its filter row.
+Each tab keeps paging and Refresh together at the trailing edge of its filter row.
 A single shared filter bar contains two clearable dates and a searchable Batch
 selector. Both dates start empty (no bounds), with Start Date / End Date
 placeholders; clearing restores that empty value. Native calendar popups omit
@@ -1076,11 +1074,10 @@ its result filter, Audit retains its compact historical-account selector, and
 Alarms its category. The closed Cycle result and Alarm type filters use the
 shell's 10-logical-pixel horizontal padding. Long captions elide inside the
 text field, and tooltips retain the full selection descriptions.
-The lists size columns from Qt font metrics and representative business
-values. At a given viewport and font, selecting a row, paging, refreshing and
-switching languages keep the column boundaries stable. Longer captions and
-values can elide. Audit outcomes and Alarm states reserve width for their
-longest shaped captions across supported languages. If the minimum width
+The lists size columns from the native current-language header, font metrics and
+representative business values. Selecting a row, paging and refreshing retain
+these widths. Audit outcomes and Alarm states reserve their active language’s
+widest state. Longer values can elide. If the minimum width
 budget exceeds the viewport, columns share the available width down to Qt's
 minimum section size. Tooltips and accessible text provide their full meanings.
 
@@ -1156,7 +1153,7 @@ record-specific filters precede paging and refresh controls. The Cycles
 toolbar wraps when space is limited.
 Full Cycle/Run/Batch/Recipe identities remain in the stored record rather than a
 repeated detail row. The compact result dropdown toggles OK, NG, EMPTY, UNKNOWN
-and ERR independently, with a plain right-aligned ✓ for enabled items and blank
+and ERR independently, with a plain trailing ✓ for enabled items and blank
 space for disabled items. The native popup has no checkbox square or persistent
 selected-row fill; neutral hover and keyboard focus remain visible. It stays open
 for multiple mouse/keyboard toggles; the closed caption summarizes the selection.
@@ -1210,7 +1207,7 @@ is pending, including when rows from the previous query remain visible. Independ
 storage and query failures retain their own details. For each visible Cycle the
 same query request loads committed archive paths by Run/Cycle/Camera. Selecting a camera or one of
 its channels enables **Open Image** only when that camera has a link. The action
-reserves space for the longest shaped caption across the supported languages
+sizes to the current caption
 and retains the linked path in its tooltip. One click opens the PNG in a native
 read-only dialog. Its initial size fits the image at
 its original aspect ratio, allowing for the window frame, margins and caption
@@ -1602,6 +1599,17 @@ incrementally after 30 days. History never backfills links or deletes image file
 
 ## Display and Web
 
+MainWindow and HistoryReviewWindow each apply the selected locale’s direction
+to their own Qt widget tree and owned transient windows. New menus, dialogs,
+combo popups and reopened workspaces follow their owner. RTL file choosers and
+message boxes use Qt Widgets dialogs so that their controls follow the owner.
+Each window chooses its direction independently of the application-wide setting.
+Native layouts and ordinary table columns mirror.
+The Inspect grid, Cameras source-card positions, six-slot channel matrix, ROI
+coordinates, four-exposure lamps and NG gallery retain their physical order.
+The gallery’s previous/next targets retain their physical corners. Technical
+cells use the native item painter with LTR direction and raw model values.
+
 The shared Qt shell uses one layout with window-scoped dark/light palettes and
 DPR-aware vector icons. Normal startup maximizes the native framed window, keeping
 taskbar clearance; portrait Production retains two columns and three rows. Theme
@@ -1663,7 +1671,7 @@ as Reporting rather than PLC. Service-card dots, state captions and power action
 share measured width/spacing budgets. Title slots use the widest current localized
 title measured with its Qt font and update only when captions/font metrics change.
 Stacked cards align their indicators; side-by-side cards retain local header
-coordinates and right-aligned actions. Runtime observations do not move the dots.
+coordinates and trailing actions. Runtime observations do not move the dots.
 Reporting's compact Merge count dropdown uses 0/1/4 for per-cycle/single-group/four-group mode
 choices, with unsupported counts visible but disabled; its independent power
 action and Save/next-Start lifecycle are unchanged.
@@ -1682,16 +1690,14 @@ existing destinations (Production, Recipe, Communication, History and Vision)
 use the visible English captions Inspect, Recipe, Connections, Records and Cameras.
 Connections (连接 in Simplified Chinese) and Cameras (相机) use their localized
 destination names on the buttons, in tooltips and for assistive technology.
-Each page button centers its icon and localized caption together. The five
-slots use the same widths on both workstation profiles, ranging from 110 to
-142 logical pixels. Changing page, language or account preserves their
-positions. Extra window width goes into the gap before the right-aligned
-user, theme and native language controls. Exceptionally long captions elide
+Each page button centers its icon and localized caption together. Native size
+hints use the current caption and icon. Extra window width goes into the gap
+before the trailing user, theme and native language controls. Exceptionally long captions elide
 when painted. Accessibility retains the full caption and localized destination,
 and the tooltip identifies the destination.
 
-The user menu has a 192-logical-pixel slot; longer usernames elide while the
-tooltip and accessible name retain the full username and role. Short dropdown
+The user menu sizes to the account name up to 192 logical pixels. Longer
+usernames elide. The tooltip and accessible name retain the full username and role. Short dropdown
 lists show all choices when space permits. Longer lists scroll and retain
 keyboard selection; the language selector keeps its native 64-language popup.
 Pointer activation preserves focus and checked or selected state without
@@ -1716,13 +1722,14 @@ Basler shows only Start and Stop in a stable right-anchored pair, retaining the
 separate applicable Fault Reset slot. Connecting uses the localized connection
 caption before the existing warm-up presentation.
 The player icons always sit above their captions.
-The native player buttons occupy equal 120×60 logical-pixel slots across
-languages, themes and action states. Captions elide when needed and retain
-their complete localized names and guidance in tooltips and accessible text.
+The player keeps its action order at the physical right in both directions.
+Its equal-width buttons are 60 logical pixels high and fit the current
+language’s action variants up to 120 logical pixels wide. Captions elide when
+needed and retain their full names and guidance in tooltips and accessible text.
 Inspect shows the Reset icon in its reserved slot when Application reports FAULT
 and both the runtime and model-preparation owners have released their resources.
 Operators and higher roles can activate it.
-Batch has its localized label above a prominent value, with Edit to their right.
+Batch has its localized label above a prominent value, with Edit at the trailing edge.
 Its text budget follows ordinary content and is capped for long values; elision
 never changes the underlying Batch identity or its full tooltip/accessibility text.
 The editor shows the current Batch ID and a separate input. Enter or **Set Batch ID**
@@ -1763,7 +1770,7 @@ table stays in place between reads.
 Long group names retain their full tooltip and accessible description.
 Write has an explicit localized verb beside the register address and values.
 Save and service power controls retain visible verbs. Compact captioned actions
-keep stable widths across languages and states, with four-pixel horizontal
+reserve their current language’s action states, with four-pixel horizontal
 padding and a two-pixel focus allowance.
 The Watch table fits the last successful read to its current localized heading
 and a millisecond timestamp. Qt stretches the remaining columns to the viewport.

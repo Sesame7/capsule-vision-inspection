@@ -22,11 +22,12 @@ from capsule_vision.localization.languages import Language
 from capsule_vision.web.hosts import local_ipv4_addresses
 from capsule_vision.web.runtime import WebRuntime, WebRuntimeSnapshot, WebState
 
+from .direction import LTR
 from .style import (
     ChevronComboBox,
     Style,
-    button_width,
     production_icon,
+    service_power_width,
     set_button_caption,
     set_service_status,
     set_service_title,
@@ -70,6 +71,7 @@ class WebSettingsPanel(QFrame):
         self.actual = QLabel()
         header.addWidget(self.actual)
         self.open_browser = QPushButton()
+        self.open_browser.setLayoutDirection(LTR)
         self.open_browser.setMinimumHeight(Style.touch)
         self.open_browser.setMinimumWidth(0)
         self.open_browser.setSizePolicy(
@@ -108,6 +110,7 @@ class WebSettingsPanel(QFrame):
         line = self.addresses.lineEdit()
         assert line is not None
         self.host: QLineEdit = line
+        self.host.setLayoutDirection(LTR)
         self.host.setMaxLength(15)
         self.address_refresh = QPushButton()
         self.address_refresh.setFixedSize(Style.touch, Style.touch)
@@ -118,6 +121,7 @@ class WebSettingsPanel(QFrame):
         address_row.addWidget(self.addresses, 1)
         address_row.addWidget(self.address_refresh)
         self.port = QSpinBox()
+        self.port.setLayoutDirection(LTR)
         self.port.setRange(1, 65535)
         self._captions: list[tuple[str, QLabel]] = []
         for column, (key, widget) in enumerate(
@@ -260,6 +264,7 @@ class WebSettingsPanel(QFrame):
         set_service_status(
             self.status_indicator,
             self.actual,
+            self.language,
             text(
                 {"web_stopped": "service_off", "web_failed": "service_error"}.get(
                     key, key
@@ -294,11 +299,7 @@ class WebSettingsPanel(QFrame):
         set_button_caption(
             self.power,
             action,
-            button_width(
-                self.power,
-                ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off"),
-                padding=2,
-            ),
+            service_power_width(self.power, self.language),
         )
         for field in (self.addresses, self.port, self.address_refresh):
             field.setEnabled(self.can_manage and self.editable)

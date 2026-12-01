@@ -94,7 +94,7 @@ from capsule_vision.configuration.communication_preferences import (
 )
 from capsule_vision.inspection import CycleId
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import LANGUAGES, Language
+from capsule_vision.localization.languages import Language
 from capsule_vision.ui.bootstrap import create_window, main
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.main_window import MainWindow
@@ -1257,7 +1257,7 @@ def test_service_header_alignment_survives_language_theme_and_resize(
     before = startup.application.snapshot()
     window.resize(width, 1920 if width == 1080 else 1080)
     with QSignalBlocker(window.bridge.timer):
-        slots: tuple[tuple[int, ...], ...] | None = None
+        language_slots: dict[Language, tuple[tuple[int, ...], ...]] = {}
         for language, theme in VISUAL_CASES:
             window.set_theme(theme)
             window.set_language(language)
@@ -1272,9 +1272,10 @@ def test_service_header_alignment_survives_language_theme_and_resize(
                 for card, _dot, status, action in groups
             )
             assert local[0] == local[1] == local[2], (language, local)
-            if slots is None:
-                slots = local
-            assert local == slots, (language, theme)
+            assert language_slots.setdefault(language, local) == local, (
+                language,
+                theme,
+            )
             title, icon = page.diagnostics_title, page.diagnostics_icon
             assert (
                 title.text()
@@ -2308,7 +2309,6 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
 
     watch_buttons = (page.watch_editor_button, page.watch_remove, page.watch_once, auto)
     actions = (panel.enabled, page.web_panel.power, page.save_settings, *watch_buttons)
-    sizes = tuple(button.size() for button in actions)
     assert not page.save_settings.icon().isNull()
     power_captions = ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off")
     for button, keys in (
@@ -2320,9 +2320,7 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
     ):
         metrics = QFontMetricsF(button.font())
         widest = max(
-            metrics.horizontalAdvance(text(key, lang))
-            for key in keys
-            for lang in LANGUAGES
+            metrics.horizontalAdvance(text(key, window.language)) for key in keys
         )
         assert (
             button.width()
@@ -2330,6 +2328,7 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
             + button.iconSize().width()
             + Style.icon_text_gap
             + Style.space
+            + metrics.horizontalAdvance(" *")
         )
         assert button.height() >= Style.touch
 
@@ -2372,13 +2371,19 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
             window.set_language(language)
             QApplication.processEvents()
             current_slots, columns = watch_layout()
-            assert current_slots == slots
+            current_gaps = [
+                b.left() - a.right() - 1 for a, b in pairwise(current_slots)
+            ]
+            assert all(
+                gap >= minimum for gap, minimum in zip(current_gaps, gaps, strict=True)
+            )
+            assert all(page.watch_tools.rect().contains(rect) for rect in current_slots)
             assert sum(columns) == table.viewport().width()
             assert table.horizontalScrollBar().maximum() == 0
             assert (
                 columns[4] >= table.fontMetrics().horizontalAdvance(expected_time) + 8
             )
-            assert tuple(button.size() for button in actions) == sizes
+            assert all(button.height() >= Style.touch for button in actions)
             for button, caption, meaning in (
                 (panel.enabled, "plc_enable", "plc_enable"),
                 (page.web_panel.power, "web_turn_on", "web_turn_on"),
@@ -2440,6 +2445,7 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
                 assert header.sectionSizeHint(column) <= available
         layouts[width] = watch_layout()
 
+    sizes = tuple(button.size() for button in actions)
     panel.enabled.click()
     assert panel.enabled.isChecked() and page.dirty
     assert panel.controller.reporting_selection() == saved_reporting

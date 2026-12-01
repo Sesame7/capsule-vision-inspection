@@ -44,6 +44,7 @@ from capsule_vision.ui.audit_page import AuditPage
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.records_export import CustomerReport
+from capsule_vision.ui.style import Style
 
 
 def audit_report_texts(
@@ -806,7 +807,6 @@ def test_audit_dialog_cancellation_and_late_delivery(
         window.history_tabs.setCurrentWidget(window.audit_page)
         action = window.records_export
         window.set_language("en")
-        slot = action.geometry()
         assert_full_caption(action, "PDF")
         action.setFocus(Qt.FocusReason.TabFocusReason)
         QTest.keyClick(action, Qt.Key.Key_Space)
@@ -818,10 +818,10 @@ def test_audit_dialog_cancellation_and_late_delivery(
             action.language = language
             action.present()
             assert_full_caption(action, text("cancel", language))
-            assert action.geometry() == slot
+            assert action.height() >= Style.touch
         window.set_language("de")
         assert_full_caption(action, text("cancel", "de"))
-        assert action.geometry() == slot
+        slot = action.geometry()
         for description in (action.accessibleName(), action.toolTip()):
             assert text("customer_audit", "de") in description
             assert text("records_all_batches", "de") in description

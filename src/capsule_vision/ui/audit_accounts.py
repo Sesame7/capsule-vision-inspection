@@ -2,7 +2,7 @@
 
 from typing import cast
 
-from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, Signal, Slot
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
@@ -19,6 +19,7 @@ from capsule_vision.application.identity_models import IdentityError, Role
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import popup_below
 from .future_delivery import FutureDelivery
 from .image_tools import image_icon
 from .style import Style, theme_colors
@@ -43,7 +44,7 @@ class AuditAccounts(QPushButton):
         self.destroyed.connect(
             self._delivery.detach, Qt.ConnectionType.DirectConnection
         )
-        self.setFixedSize(208, Style.touch)
+        self.setFixedHeight(Style.touch)
         self.popup = QMenu(self)
         panel = QWidget()
         panel.setFixedWidth(360)
@@ -68,7 +69,7 @@ class AuditAccounts(QPushButton):
         self.set_language(self.language)
 
     def _open(self) -> None:
-        self.popup.popup(self.mapToGlobal(QPoint(0, self.height())))
+        popup_below(self.popup, self)
         self._search()
         self.search.setFocus()
 
@@ -172,6 +173,12 @@ class AuditAccounts(QPushButton):
             self.selected.username
             if self.selected
             else text("records_all_accounts", language)
+        )
+        self.setFixedWidth(
+            min(
+                208,
+                max(Style.touch, self.fontMetrics().horizontalAdvance(caption) + 48),
+            )
         )
         visible = self.fontMetrics().elidedText(
             caption, Qt.TextElideMode.ElideRight, self.width() - 48

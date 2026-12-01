@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from capsule_vision.localization import catalog
 from capsule_vision.localization import languages as language_identity
 
+from .direction import set_window_direction
 from .production_presentation import Indicator
 
 type Theme = Literal["dark", "light"]
@@ -126,9 +127,10 @@ class Style:
 def button_width(
     button: QPushButton,
     keys: tuple[str, ...],
+    language: language_identity.Language,
     *,
     padding: int = Style.small,
-    languages: tuple[language_identity.Language, ...] = language_identity.LANGUAGES,
+    literal: str = "",
 ) -> int:
     """A stable budget for this action group, including shaped localized captions."""
     button.ensurePolished()
@@ -139,16 +141,10 @@ def button_width(
     contents = button.style().subElementRect(
         QStyle.SubElement.SE_PushButtonContents, option, button
     )
+    metrics = QFontMetricsF(button.font())
+    captions = (literal, *(catalog.text(key, language) for key in keys))
     return (
-        max(
-            ceil(
-                QFontMetricsF(button.font()).horizontalAdvance(
-                    catalog.text(key, language)
-                )
-            )
-            for key in keys
-            for language in languages
-        )
+        ceil(max(metrics.horizontalAdvance(caption) for caption in captions))
         + button.width()
         - contents.width()
         + padding
@@ -157,6 +153,17 @@ def button_width(
             if not button.icon().isNull()
             else 0
         )
+    )
+
+
+def service_power_width(
+    button: QPushButton, language: language_identity.Language
+) -> int:
+    return button_width(
+        button,
+        ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off"),
+        language,
+        padding=2 + button.fontMetrics().horizontalAdvance(" *"),
     )
 
 
@@ -203,14 +210,11 @@ def set_service_title(icon: QLabel, title: QLabel, symbol: str | QIcon) -> None:
 def set_service_status(
     indicator: QLabel,
     label: QLabel,
+    language: language_identity.Language,
     caption: str,
     color: str,
 ) -> None:
-    """One measured caption budget for Reporting, Web and Alarms headers.
-
-    Reserve their concise states across languages, so observations and language
-    changes cannot move the dot or the equally sized action alongside it.
-    """
+    """Reserve the service states in the current language."""
     indicator.setFixedSize(8, 8)
     indicator.setStyleSheet(f"background: {color}; border: none; border-radius: 4px;")
     label.setText(caption)
@@ -233,7 +237,6 @@ def set_service_status(
                 "STOPPING",
                 "state_RUNNING",
             )
-            for language in language_identity.LANGUAGES
         )
         + Style.small
     )
@@ -259,6 +262,19 @@ class _PointerFocus(QObject):
                 if (focused := QApplication.focusWidget()) is not None:
                     focused.update()
         return False
+
+
+def set_window_language(window: QWidget, language: language_identity.Language) -> None:
+    previous_direction = window.layoutDirection()
+    previous_face = bool(window.property("literaryChinese"))
+    set_window_direction(window, language)
+    literary = str(language) == "lzh"
+    window.setProperty("literaryChinese", literary)
+    if previous_direction != window.layoutDirection() or previous_face != literary:
+        theme: Theme = "light" if window.property("theme") == "light" else "dark"
+        window.setStyleSheet(
+            stylesheet(theme, rtl=window.isRightToLeft(), literary=literary)
+        )
 
 
 def apply_theme(widget: QWidget, theme: Theme) -> None:
@@ -298,17 +314,33 @@ def apply_theme(widget: QWidget, theme: Theme) -> None:
         QColor(colors.secondary),
     )
     widget.setPalette(palette)
-    widget.setStyleSheet(stylesheet(theme))
+    widget.setStyleSheet(
+        stylesheet(
+            theme,
+            rtl=widget.isRightToLeft(),
+            literary=bool(widget.property("literaryChinese")),
+        )
+    )
 
 
-def stylesheet(theme: Theme = "dark") -> str:
+def stylesheet(
+    theme: Theme = "dark", *, rtl: bool = False, literary: bool = False
+) -> str:
     c = LIGHT if theme == "light" else DARK
     icons = (Path(__file__).parent / "icons").as_posix()
     # Repolishing can replace a child's inherited family with the platform default.
     # Keep the shell font stack when measuring and painting navigation in either theme.
-    nav_fonts = ", ".join(f'"{name}"' for name in Style.font_families)
+    leading = "right" if rtl else "left"
+    trailing = "left" if rtl else "right"
+    families = (
+        ("PMingLiU", "MingLiU", "SimSun", "serif") if literary else Style.font_families
+    )
+    nav_fonts = ", ".join(f'"{name}"' for name in families)
+    face = f"font-family: {nav_fonts};" if literary else ""
+    evidence_fonts = ", ".join(f'"{name}"' for name in Style.font_families)
     return f"""
-    QWidget {{ color: {c.primary}; font-size: {Style.body}px; }}
+    QWidget {{ {face} color: {c.primary}; font-size: {Style.body}px; }}
+    QLabel#exposureNumber {{ font-family: {evidence_fonts}; }}
     QMainWindow, QWidget#shell, QWidget#recipeEditor, QDialog {{ background: {c.background}; }}
     QTabWidget#historyTabs::pane, QWidget#auditPage, QWidget#alarmPage, QWidget#batchPage {{ background: {c.background}; border: none; }}
     QFrame#summary, QFrame#camera, QFrame#navigation, QFrame#event, QFrame#commPanel {{
@@ -329,7 +361,7 @@ def stylesheet(theme: Theme = "dark") -> str:
     QPushButton[compactAction="true"] {{ padding: 5px 4px; }}
     QPushButton:hover, QToolButton:hover, QComboBox:hover {{ background: {c.raised}; border-color: {c.secondary}; }}
     QPushButton:pressed, QToolButton:pressed {{ background: {c.selected}; border-color: {c.accent}; }}
-    QPushButton#recipeRule {{ text-align: left; }}
+    QPushButton#recipeRule {{ text-align: {leading}; }}
     QWidget#page_production QPushButton#start, QPushButton#productionAction {{ padding: 6px 8px; }}
     QPushButton:checked {{ color: {c.accent}; background: {c.selected}; border-color: {c.accent}; }}
     QPushButton#recipeRule, QPushButton#recipeRule:checked,
@@ -371,7 +403,7 @@ def stylesheet(theme: Theme = "dark") -> str:
     QFrame#navigation QPushButton:hover {{ background: {c.raised}; }}
     QFrame#navigation QPushButton:pressed {{ background: {c.selected}; }}
     QFrame#navigation QPushButton:checked {{ color: {c.accent}; background: {c.selected}; }}
-    QPushButton[iconAlignment="leading"] {{ text-align: left; }}
+    QPushButton[iconAlignment="leading"] {{ text-align: {leading}; }}
     QFrame#batchBadge {{ background: {c.raised}; border: 1px solid {c.border}; border-radius: 8px; }}
     QPushButton#productionBatch {{ background: transparent; border-color: transparent; }}
     QFrame#productionMetrics {{ background: {c.raised}; border: 1px solid {c.border}; border-radius: 8px; }}
@@ -425,7 +457,7 @@ def stylesheet(theme: Theme = "dark") -> str:
     QCheckBox::indicator {{ width: 20px; height: 20px; }}
     QTabBar::tab {{ padding: 12px 10px; min-height: 20px; color: {c.primary}; background: {c.surface}; border: none; }}
     QTabBar::tab:selected {{ color: {c.accent}; background: {c.selected}; }}
-    QTabBar#recordTypes::tab {{ min-height: 30px; padding: 6px 8px; margin-right: 4px; border: 1px solid {c.border}; border-radius: 7px; }}
+    QTabBar#recordTypes::tab {{ min-height: 30px; padding: 6px 8px; margin-{trailing}: 4px; border: 1px solid {c.border}; border-radius: 7px; }}
     QTabBar#recordTypes::tab:!selected:hover:enabled {{ background: {c.raised}; }}
     QTabBar#recordTypes::tab:selected {{ border-color: {c.accent}; color: {c.accent}; background: {c.selected}; }}
     QTabBar#recordTypes::tab:disabled {{ color: {c.secondary}; background: {c.background}; }}

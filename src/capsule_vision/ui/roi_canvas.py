@@ -25,6 +25,7 @@ from capsule_vision.ui.roi_geometry import (
     handle_points,
 )
 
+from .direction import LTR
 from .style import Style
 
 CURSORS: dict[Handle, Qt.CursorShape] = {
@@ -46,6 +47,7 @@ class RoiCanvas(QWidget):
 
     def __init__(self, allowed: Callable[[], bool]) -> None:
         super().__init__()
+        self.setLayoutDirection(LTR)
         self.model = RoiInteractionModel()
         self.rois: tuple[ChannelROI, ...] = ()
         self._allowed = allowed

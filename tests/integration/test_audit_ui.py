@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QDate, QPoint, QRect, Qt, QTimeZone
 from PySide6.QtGui import QTextTable
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox
+from PySide6.QtWidgets import QApplication, QComboBox, QTableWidget
 from tests.support.application import WAIT, production
 from tests.support.qt import VISUAL_LANGUAGES, close_window, ensure_test_fonts, until
 from tests.support.startup import (
@@ -35,6 +35,7 @@ from capsule_vision.ui.audit_page import AuditPage
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_event_table import audit_utc_bound, local_day_bounds
+from capsule_vision.ui.style import Style
 
 
 def select_account(page: AuditPage, username: str) -> None:
@@ -699,14 +700,16 @@ def test_record_segments_filters_and_columns_stay_usable_in_both_profiles(
             window.resize(width, height)
             window.set_theme("dark" if width < height else "light")
             qapp.processEvents()
-            slots = tuple(bar.tabRect(i) for i in range(5))
-            assert all(r.width() == 132 and r.height() == 44 for r in slots)
-            base_filters: dict[int, tuple[QRect, ...]] = {}
-            base_columns: dict[int, tuple[int, ...]] = {}
-            export_slot: QRect | None = None
-            common_pagers: set[tuple[tuple[int, int, int, int], ...]] = set()
             for lang in VISUAL_LANGUAGES:
                 window.set_language(lang)
+                qapp.processEvents()
+                slots = tuple(bar.tabRect(i) for i in range(5))
+                assert all(
+                    r.height() >= Style.touch and r.width() >= Style.touch
+                    for r in slots
+                )
+                export_slot: QRect | None = None
+                common_pagers: set[tuple[tuple[int, int, int, int], ...]] = set()
                 for i, key in enumerate(
                     (
                         "records_batches",
@@ -758,7 +761,17 @@ def test_record_segments_filters_and_columns_stay_usable_in_both_profiles(
                     columns = tuple(
                         table.columnWidth(c) for c in range(table.columnCount())
                     )
-                    assert base_columns.setdefault(i, columns) == columns
+                    assert (
+                        all(
+                            width >= table.horizontalHeader().minimumSectionSize()
+                            for width in columns
+                        )
+                        if isinstance(table, QTableWidget)
+                        else all(
+                            width >= table.header().minimumSectionSize()
+                            for width in columns
+                        )
+                    )
                     filters = tuple(
                         QRect(w.mapTo(page, QPoint()), w.size())
                         for w in (
@@ -769,7 +782,7 @@ def test_record_segments_filters_and_columns_stay_usable_in_both_profiles(
                             page.refresh_button,
                         )
                     )
-                    assert base_filters.setdefault(i, filters) == filters
+                    assert all(page.rect().contains(rect) for rect in filters)
                     assert filters[0].left() < filters[1].left() < filters[2].left()
                     pagers = (page.newer, page.older, page.refresh_button)
                     rectangles = tuple(
@@ -805,7 +818,8 @@ def test_record_segments_filters_and_columns_stay_usable_in_both_profiles(
                     event_page.set_language(language)
                     table = event_page.table
                     assert (
-                        tuple(table.columnWidth(c) for c in range(5)) == base_columns[i]
+                        sum(table.columnWidth(c) for c in range(5))
+                        == table.viewport().width()
                     )
                     for c in range(5):
                         title = table.horizontalHeaderItem(c)

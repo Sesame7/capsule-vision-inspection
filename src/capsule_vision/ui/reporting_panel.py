@@ -34,14 +34,15 @@ from capsule_vision.communication.reporting import (
     ReportOutcome,
 )
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import LANGUAGES, Language
+from capsule_vision.localization.languages import Language
 
+from .direction import LTR
 from .style import (
     ChevronComboBox,
     Style,
-    button_width,
     navigation_icon,
     production_icon,
+    service_power_width,
     set_button_caption,
     set_service_status,
     set_service_title,
@@ -143,16 +144,20 @@ class ReportingPanel(QFrame):
         settings = root
         self._captions: list[tuple[str, QLabel]] = []
         self.host = QLineEdit()
+        self.host.setLayoutDirection(LTR)
         self.host.setMaxLength(64)
         self.protocol = QComboBox()
         self.protocol.addItems(("FINS/UDP", "FINS/TCP", "Modbus TCP"))
         self.port = QSpinBox()
+        self.port.setLayoutDirection(LTR)
         self.port.setRange(1, 65535)
         self.timeout = QDoubleSpinBox()
+        self.timeout.setLayoutDirection(LTR)
         self.timeout.setRange(0.05, 30)
         self.timeout.setDecimals(2)
         self.timeout.setSingleStep(0.1)
         self.base_address = QSpinBox()
+        self.base_address.setLayoutDirection(LTR)
         self.base_address.setRange(0, 508)
         self.base_address.setPrefix("W")
         self.base_choices = QComboBox()
@@ -210,6 +215,7 @@ class ReportingPanel(QFrame):
         unit_row.setContentsMargins(0, 0, 0, 0)
         unit_row.addWidget(QLabel("Unit ID"))
         self.unit_id = QSpinBox()
+        self.unit_id.setLayoutDirection(LTR)
         self.unit_id.setRange(0, 255)
         self.unit_id.setMinimumHeight(Style.touch)
         self.unit_id.setAccessibleName("Modbus TCP · Unit ID")
@@ -415,12 +421,7 @@ class ReportingPanel(QFrame):
         self.merge_label.setText(merge_caption)
         self.merge_label.setToolTip(merge_tip)
         self.merge_label.setFixedWidth(
-            max(
-                self.merge_label.fontMetrics().horizontalAdvance(
-                    text("plc_merge_count", lang)
-                )
-                for lang in LANGUAGES
-            )
+            self.merge_label.fontMetrics().horizontalAdvance(merge_caption)
             + Style.small
         )
         self.merge_count.setAccessibleName(merge_caption)
@@ -454,11 +455,7 @@ class ReportingPanel(QFrame):
             + 2 * Style.space
         )
         self.enabled.setIcon(production_icon("power", theme_colors(self).primary))
-        self._power_width = button_width(
-            self.enabled,
-            ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off"),
-            padding=2,
-        )
+        self._power_width = service_power_width(self.enabled, self.language)
         self.title.setText(text("short_reporting", language))
         self.title.setToolTip(text("plc_reporting", language))
         self.title.setAccessibleName(self.title.toolTip())
@@ -622,6 +619,7 @@ class ReportingPanel(QFrame):
         set_service_status(
             self.status_indicator,
             self.service_status,
+            self.language,
             text(status_keys[key], self.language),
             colors.secondary
             if key == "plc_disabled"

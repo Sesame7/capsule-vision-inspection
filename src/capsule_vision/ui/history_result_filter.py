@@ -70,10 +70,15 @@ class _StateDelegate(QStyledItemDelegate):
         )
         painter.setPen(QColor(colors.primary))
         painter.setFont(label.font)
-        rect = option.rect.adjusted(10, 0, -36, 0)
+        rect = QStyle.visualRect(
+            option.direction, option.rect, option.rect.adjusted(10, 0, -36, 0)
+        )
         painter.drawText(
             rect,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            QStyle.visualAlignment(
+                option.direction,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            ),
             label.fontMetrics.elidedText(
                 label.text, Qt.TextElideMode.ElideRight, rect.width()
             ),
@@ -82,14 +87,23 @@ class _StateDelegate(QStyledItemDelegate):
             check = QRect(
                 option.rect.right() - 29, option.rect.top(), 20, option.rect.height()
             )
-            painter.drawText(check, Qt.AlignmentFlag.AlignCenter, "✓")
+            painter.drawText(
+                QStyle.visualRect(option.direction, option.rect, check),
+                Qt.AlignmentFlag.AlignCenter,
+                "✓",
+            )
         # Keyboard focus remains visible without using a selected-row fill or check box.
         if option.state & QStyle.StateFlag.State_HasFocus and widget.hasFocus():
             painter.setPen(QColor(colors.secondary))
+            x = (
+                option.rect.right() - 3
+                if option.direction == Qt.LayoutDirection.RightToLeft
+                else option.rect.left() + 3
+            )
             painter.drawLine(
-                option.rect.left() + 3,
+                x,
                 option.rect.top() + 10,
-                option.rect.left() + 3,
+                x,
                 option.rect.bottom() - 10,
             )
         painter.restore()

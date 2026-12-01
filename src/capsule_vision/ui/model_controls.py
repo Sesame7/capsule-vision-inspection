@@ -23,6 +23,7 @@ from capsule_vision.configuration import ModelDefinition
 from capsule_vision.configuration.managed_models import PendingModelImport
 from capsule_vision.localization.catalog import text
 
+from .direction import file_dialog_options, message_box
 from .editing import EditingCoordinator
 from .image_tools import image_icon
 from .style import Style, theme_colors
@@ -134,7 +135,12 @@ class ModelControls(QWidget):
             return
         revision = self.editing.bridge.application.session_revision
         path, _ = QFileDialog.getOpenFileName(
-            self, text("model_import", self.page.language), "", "ViMo (*.vimosln)"
+            self,
+            text("model_import", self.page.language),
+            "",
+            "ViMo (*.vimosln)",
+            "",
+            file_dialog_options(self),
         )
         if not path:
             return
@@ -315,7 +321,7 @@ class ModelControls(QWidget):
     def _confirm(
         self, key: str, model: ModelDefinition, action: Callable[[], object]
     ) -> None:
-        dialog = QMessageBox(self)
+        dialog = message_box(self)
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setWindowTitle(text(key, self.page.language))
         dialog.setText(

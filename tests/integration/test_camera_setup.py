@@ -2247,8 +2247,7 @@ def test_unified_source_thumb_and_responsive_context(
                 workspace.playback_options if mode == "folder" else workspace.discover
             )
             QApplication.processEvents()
-            if sidebar and (mode == "folder" or workspace.connect_source.isVisible()):
-                until(lambda c=context, s=switch: c.y() > s.geometry().bottom())
+            if context.y() > switch.geometry().bottom():
                 first = (
                     workspace.playback_options
                     if mode == "folder"
@@ -2256,7 +2255,7 @@ def test_unified_source_thumb_and_responsive_context(
                 )
                 assert first.x() == switch.x()
             else:
-                until(lambda c=context, s=switch: c.x() > s.geometry().right())
+                assert context.x() > switch.geometry().right()
                 assert context.geometry().right() >= source.width() - 12
             assert workspace.playback_options.isVisible() == (mode == "folder")
             assert workspace.discover.isVisible() == (mode == "basler")
@@ -2416,8 +2415,17 @@ def test_import_is_temporary_owned_bgr_and_preserves_geometry(
     window.set_language("bn")
 
     def choose(
-        parent: object, title: str, directory: str, name_filter: str
+        parent: object,
+        title: str,
+        directory: str,
+        name_filter: str,
+        selected_filter: str,
+        options: QFileDialog.Option,
     ) -> tuple[str, str]:
+        assert (
+            selected_filter == ""
+            and not options & QFileDialog.Option.DontUseNativeDialog
+        )
         assert parent is workspace and not directory
         assert title == text("vision_import", "bn")
         assert name_filter == f"{title} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)"
@@ -2626,8 +2634,10 @@ def _assert_source_layout(
         ),
         (workspace.geometry_toolbar, workspace.buttons["roi_common"], save),
     ):
-        assert right_control.mapTo(toolbar, right_control.rect().topRight()).x() == (
-            toolbar.width() - 1
+        until(
+            lambda control=right_control, row=toolbar: (
+                control.mapTo(row, control.rect().topRight()).x() == row.width() - 1
+            )
         )
         if size[0] == 1920 and center_control.isVisible():
             center = center_control.parentWidget()

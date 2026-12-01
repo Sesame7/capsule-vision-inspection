@@ -53,6 +53,7 @@ from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import LTR, popup_below, technical_columns, technical_run
 from .finding_overlay import finding_caption
 from .future_delivery import FutureDelivery
 from .history_event_table import HistoryEventTable, record_time
@@ -132,11 +133,13 @@ class _ExposureGallery(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.photo_size: tuple[int, int] | None = None
+        self.setLayoutDirection(LTR)
         self.headers = tuple(QLabel(str(i), self) for i in range(1, 5))
         self.cells = tuple(
             HistoryImageViewport(QImage(), (), self) for _ in self.headers
         )
         for header in self.headers:
+            header.setObjectName("exposureNumber")
             header.setAlignment(Qt.AlignmentFlag.AlignCenter)
             header.setProperty("role", "secondary")
         self.previous = _CapsuleButton(self, upper_left=True)
@@ -167,11 +170,7 @@ class _ExposureGallery(QWidget):
         caption = self.headers[0].sizeHint().height()
         source = self.photo_size
         if source is None:
-            cell = self.cells[0]
-            source = (
-                cell.fontMetrics().horizontalAdvance(cell.empty_text) + 2 * gap,
-                Style.touch * 2,
-            )
+            source = (Style.touch * 2, Style.touch * 2)
 
         columns = len(self.cells)
         gutters = (columns - 1) * gap
@@ -218,7 +217,6 @@ class _CapsulePane(QWidget):
         self.gallery = _ExposureGallery(self)
         self.table = table
         table.setParent(self)
-        self.table_min_width = table.sizeHint().width()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -232,8 +230,9 @@ class _CapsulePane(QWidget):
         old_table = self.table.geometry()
         gap = Style.small
         if self.window().width() > self.window().height():
+            # Keep the accepted 510 logical-pixel list allowance beside the optical strip.
             self.gallery.fit_images(
-                max(width // 3, width - self.table_min_width - gap),
+                max(width // 3, width - 510 - gap),
                 height,
             )
             self.gallery.move(0, (height - self.gallery.height()) // 2)
@@ -264,9 +263,10 @@ def _exposure_text(
     title = f"{slot}/4"
     if key:
         title += f" · CH{key.channel:02d}"
+    title = technical_run(title, language)
     lines: list[str] = []
     if exposure:
-        title += f" · {text('records_cycle', language)} {exposure.cycle}"
+        title += f" · {text('records_cycle', language)} {technical_run(str(exposure.cycle), language)}"
         channel = exposure.channel
         status = channel.business if channel else "—"
         if channel and channel.technical != "SUCCESS":
@@ -306,6 +306,7 @@ class NgCapsulesPage(HistoryEventTable):
         self, owner: HistoryReader | None, *, image_root: Path | None = None
     ) -> None:
         super().__init__("ngCapsules")
+        technical_columns(self.table, 3, 4)
         self.owner = owner
         self._root = image_root
         self.scope = RecordsScope()
@@ -395,7 +396,7 @@ class NgCapsulesPage(HistoryEventTable):
 
     def _size_columns(self) -> None:
         channel_sample = "CH36" if self.mode == CapsuleFilter.NG else "CH36 · OK"
-        self._pane.table_min_width = self.columns(
+        self.columns(
             self.language,
             (
                 ("short_time", "12-31 23:59:59.999", "12-31 23:59:59.999", 0),
@@ -452,12 +453,12 @@ class NgCapsulesPage(HistoryEventTable):
             self._sort_group.addAction(action)
             action.setChecked(label == self.area_label)
         self.sort_menu.adjustSize()
+        if self.sort_menu.isVisible():
+            popup_below(self.sort_menu, self.sort_button)
 
     def _open_sort(self) -> None:
         self._sort_items()
-        self.sort_menu.popup(
-            self.sort_button.mapToGlobal(QPoint(0, self.sort_button.height()))
-        )
+        popup_below(self.sort_menu, self.sort_button)
         if (
             self._labels is None
             and self.owner is not None

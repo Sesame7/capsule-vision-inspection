@@ -73,9 +73,10 @@ for interactive-desktop evidence, normal launch/Close and protected-asset checks
   authoritative; opening an editor never repairs or reinitializes geometry.
   Normal `app.py` uses explicit entry-relative `data/`, with no fake fallback.
 - Prefer concise contextual captions, meaningful project-native icons and minimal
-  redundant text. Coordinate related controls and keep action sizes stable across
-  languages. Update geometry tests when an approved presentation redesign changes
-  the contract; preserve operational distinctions, tooltips and accessibility.
+  redundant text. Size related controls for the active language and reserve its
+  alternate action states. Preserve physical equipment order, operational
+  distinctions, tooltips and accessibility. Update geometry tests when an
+  approved presentation change revises the contract.
 
 ## Validation
 

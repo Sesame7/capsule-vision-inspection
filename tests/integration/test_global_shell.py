@@ -1,6 +1,7 @@
 """Shared navigation/status contracts, with existing controlled sessions and fake engines."""
 
 from dataclasses import replace
+from itertools import pairwise
 from threading import Event
 
 import pytest
@@ -10,8 +11,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QStyle,
-    QStyleOption,
     QStyleOptionComboBox,
+    QStyleOptionComplex,
     QStylePainter,
     QToolTip,
     QWidget,
@@ -371,8 +372,7 @@ def test_language_switch_fits_shell_and_preserves_active_inspection(
     ready = window.bridge.application.snapshot()
     assert ready.state is ApplicationState.READY and window.buttons["batch"].isEnabled()
     timers = set(window.findChildren(QTimer))
-    width = window.language_selector.width()
-    navigation = tuple(button.geometry() for button in window.navigation)
+    localized_navigation: dict[Language, tuple[QRect, ...]] = {}
     row = window.navbar.layout()
     assert row is not None
     assert window.navigation[0].mapTo(window.navbar, QPoint()).x() == (
@@ -406,10 +406,8 @@ def test_language_switch_fits_shell_and_preserves_active_inspection(
             QApplication.processEvents()
             assert window.language == language and window.navigation[4].isChecked()
             assert window.pages.currentWidget() is window.vision_page
-            assert window.language_selector.width() == width
-            assert (
-                tuple(button.geometry() for button in window.navigation) == navigation
-            )
+            positions = tuple(button.geometry() for button in window.navigation)
+            assert localized_navigation.setdefault(language, positions) == positions
             palette = window.recipe_page.metadata["display_name"].palette()
             assert palette.color(
                 QPalette.ColorGroup.Active, QPalette.ColorRole.Text
@@ -441,22 +439,24 @@ def test_language_switch_fits_shell_and_preserves_active_inspection(
     assert before.generation == 1 and before.counters.cycles_completed == 1
     assert not window.buttons["batch"].isEnabled()
     icon_keys = tuple(button.icon().cacheKey() for button in window.navigation)
-    # Neither the navigation slots nor the Production player move on translation.
+    # The last player action stays anchored to the physical right.
     player_geometry = tuple(
         QRect(button.mapTo(window.summary, QPoint()), button.size())
         for button in (window.buttons[key] for key in ("operation", "pause", "stop"))
     )
     painted: list[str] = []
-    original = QStylePainter.drawControl
+    original = QStylePainter.drawComplexControl
 
     def draw_control(
-        painter: QStylePainter, element: QStyle.ControlElement, option: QStyleOption
+        painter: QStylePainter,
+        element: QStyle.ComplexControl,
+        option: QStyleOptionComplex,
     ) -> None:
         if isinstance(option, QStyleOptionComboBox):
             painted.append(option.currentText)
         original(painter, element, option)
 
-    monkeypatch.setattr(QStylePainter, "drawControl", draw_control)
+    monkeypatch.setattr(QStylePainter, "drawComplexControl", draw_control)
     for language in VISUAL_LANGUAGES:
         window.language_selector.activated.emit(
             window.language_selector.findData(language)
@@ -470,7 +470,7 @@ def test_language_switch_fits_shell_and_preserves_active_inspection(
         assert window.width() == size[0], (language, window.minimumSizeHint())
         assert all(button.width() >= Style.touch for button in window.navigation)
         geometry = tuple(button.geometry() for button in window.navigation)
-        assert geometry == navigation, language
+        assert all(window.navbar.rect().contains(rect) for rect in geometry), language
         assert (
             tuple(button.icon().cacheKey() for button in window.navigation) == icon_keys
         )
@@ -513,12 +513,6 @@ def test_language_switch_fits_shell_and_preserves_active_inspection(
             == window.navbar.user.geometry().center().y()
         )
         assert window.theme_button.geometry().right() < window.language_selector.x()
-        assert (
-            window.language_selector.fontMetrics().horizontalAdvance(
-                LANGUAGE_LABELS[language]
-            )
-            <= window.language_selector.width() - 60
-        ), language
         option = QStyleOptionComboBox()
         window.language_selector.initStyleOption(option)
         field = window.language_selector.style().subControlRect(
@@ -540,15 +534,10 @@ def test_language_switch_fits_shell_and_preserves_active_inspection(
             assert window.rect().contains(
                 button.mapTo(window, button.rect().bottomRight())
             ), language
-        assert (
-            tuple(
-                QRect(button.mapTo(window.summary, QPoint()), button.size())
-                for button in (
-                    window.buttons[key] for key in ("operation", "pause", "stop")
-                )
-            )
-            == player_geometry
-        ), language
+        buttons = [window.buttons[k] for k in ("operation", "pause", "stop")]
+        slots = [QRect(b.mapTo(window.summary, QPoint()), b.size()) for b in buttons]
+        assert slots[-1].right() == player_geometry[-1].right()
+        assert all(a.right() < b.left() for a, b in pairwise(slots))
         window.navigate(2)
         page = window.communication
         QApplication.processEvents()

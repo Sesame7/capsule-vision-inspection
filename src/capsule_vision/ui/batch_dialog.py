@@ -21,6 +21,7 @@ from capsule_vision.application.models import ProductionApplicationSnapshot
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import message_box
 from .future_delivery import FutureDelivery
 from .style import Style
 
@@ -191,7 +192,7 @@ class BatchDialog(QDialog):
         self.select.setEnabled(True)
 
     def _confirm_secondary(self) -> None:
-        prompt = QMessageBox(self)
+        prompt = message_box(self)
         prompt.setWindowTitle(self.secondary.text())
         prompt.setText(
             text(

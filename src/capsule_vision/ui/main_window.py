@@ -79,6 +79,7 @@ from .batch_dialog import BatchDialog
 from .batches_page import BatchesPage
 from .camera_card import CameraCard
 from .communication_page import CommunicationPage
+from .direction import LTR, technical_run
 from .editing import EditingCoordinator
 from .history_page import HistoryPage
 from .identity_controls import IdentityControls
@@ -108,6 +109,7 @@ from .style import (
     indicator_icon,
     production_icon,
     set_status_tooltip,
+    set_window_language,
     shell_icon,
     theme_colors,
 )
@@ -256,7 +258,11 @@ class MainWindow(QMainWindow):
             Style.space, Style.small, Style.space, Style.small
         )
         summary_layout.setSpacing(Style.small)
-        header = self.summary_header = QGridLayout()
+        # The player is operated by physical position. Mirror the ordinary
+        # content inside the other two header regions independently.
+        player_header = QWidget()
+        player_header.setLayoutDirection(LTR)
+        header = self.summary_header = QGridLayout(player_header)
         header.setContentsMargins(0, 0, 0, 0)
         header.setHorizontalSpacing(Style.space)
         header.setColumnStretch(1, 1)
@@ -344,13 +350,13 @@ class MainWindow(QMainWindow):
             else:
                 assert isinstance(button, PlayerButton)
                 button.setProperty("iconAlignment", "top")
-                button.setFixedSize(120, 60)
+                button.setFixedHeight(60)
                 button.setObjectName(
                     "start" if key == "operation" else "productionAction"
                 )
                 operations.addWidget(button)
         header.addWidget(self.operation_group, 0, 2, Qt.AlignmentFlag.AlignRight)
-        summary_layout.addLayout(header)
+        summary_layout.addWidget(player_header)
         metrics = self.metrics_frame = QFrame()
         metrics.setObjectName("productionMetrics")
         # Width follows the page; the current grid must not force a wider window
@@ -380,6 +386,7 @@ class MainWindow(QMainWindow):
             caption.setProperty("role", "secondary")
             caption.setStyleSheet("font-size: 13px;")
             value = QLabel("0")
+            value.setLayoutDirection(LTR)
             value.setStyleSheet("font-size: 24px; font-weight: 600;")
             labels.addWidget(caption)
             labels.addWidget(value)
@@ -389,6 +396,7 @@ class MainWindow(QMainWindow):
         summary_layout.addWidget(metrics)
         page.addWidget(summary)
         workspace = QWidget()
+        workspace.setLayoutDirection(LTR)
         self.grid = QGridLayout(workspace)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(Style.space)
@@ -804,7 +812,10 @@ class MainWindow(QMainWindow):
         self.communication.refresh_icons()
 
     def set_language(self, language: Language) -> None:
+        set_window_language(self, language)
         self.language = language
+        self.identity_group.setLayoutDirection(self.layoutDirection())
+        self.batch_group.setLayoutDirection(self.layoutDirection())
         self.production_recipes.language = language
         self.production_recipes.refresh_state()
         self.recipe_page.set_language(language)
@@ -860,7 +871,9 @@ class MainWindow(QMainWindow):
                 widget.setAccessibleDescription(duration_help)
             duration.setAccessibleName(text("batch_duration", language))
         diagnostic = text("pilot_raw_cycles", language).format(
-            count=f"{self.snapshot.counters.cycles_completed:,}"
+            count=technical_run(
+                f"{self.snapshot.counters.cycles_completed:,}", language
+            )
         )
         count_help = (
             f"{text('pilot_batches_help', language)}\n{diagnostic}"
@@ -1021,8 +1034,30 @@ class MainWindow(QMainWindow):
                 )
             )
             button.ensurePolished()
+        # Reserve action variants within the active language so a running
+        # machine cannot move a target when Start becomes Resume or Pause becomes Step.
+        player_width = max(
+            Style.touch,
+            min(
+                120,
+                20
+                + max(
+                    self.buttons["operation"]
+                    .fontMetrics()
+                    .horizontalAdvance(text(key, self.language))
+                    for key in (
+                        "replay_start",
+                        "replay_continue",
+                        "replay_pause",
+                        "replay_step",
+                        "production_stop",
+                    )
+                ),
+            ),
+        )
         for key in ("operation", "pause", "stop"):
             button = self.buttons[key]
+            button.setFixedWidth(player_width)
             button.setText(
                 QFontMetricsF(button.font()).elidedText(
                     button.accessibleName(),
@@ -1973,7 +2008,7 @@ class MainWindow(QMainWindow):
         # space after Batch can serve the active name without moving controls.
         self.state_label.ensurePolished()
         state_width = max(
-            self.state_label.fontMetrics().horizontalAdvance(text(key, lang))
+            self.state_label.fontMetrics().horizontalAdvance(text(key, language))
             for key in (
                 "UNCONFIGURED",
                 "CLOSED",
@@ -1991,7 +2026,6 @@ class MainWindow(QMainWindow):
                 "state_FAULT",
                 "state_closing",
             )
-            for lang in ("zh", "en", self.language)
         )
         self.state_label.setMinimumWidth(state_width)
         # Reserve one line across fallback fonts, keeping the player vertically stable.
@@ -2004,7 +2038,6 @@ class MainWindow(QMainWindow):
             + 2
         )
         side_width = self.operation_group.width()
-        self.summary_header.setColumnMinimumWidth(2, side_width)
         batch_fixed = (
             self.buttons["batch"].width()
             + self.batch_icon.width()
@@ -2036,7 +2069,7 @@ class MainWindow(QMainWindow):
                 ),
             ),
         )
-        batch_reservation = min(side_width, batch_fixed + natural_batch_width)
+        batch_reservation = batch_fixed + natural_batch_width
         identity_width = max(
             state_width
             + Style.small
@@ -2051,14 +2084,15 @@ class MainWindow(QMainWindow):
         )
         # Borrow unused Batch reservation before shortening the active/pending name.
         # Arbitrary Batch IDs retain their full identity in the existing tooltip.
-        batch_width = max(
-            1, min(side_width, header_width - side_width - identity_width) - batch_fixed
-        )
+        batch_width = max(1, header_width - side_width - identity_width - batch_fixed)
         self.batch_label.setFixedWidth(min(batch_width, natural_batch_width))
         self.batch_caption.setFixedWidth(self.batch_label.width())
         self.batch_group.setFixedWidth(self.batch_label.width() + batch_fixed)
+        available_sides = max(0, header_width - identity_width)
+        balanced = min(max(side_width, self.batch_group.width()), available_sides // 2)
+        self.summary_header.setColumnMinimumWidth(2, max(side_width, balanced))
         self._batch_balance.changeSize(
-            min(side_width, max(0, header_width - side_width - identity_width)),
+            min(max(side_width, balanced), max(0, available_sides - side_width)),
             0,
             QSizePolicy.Policy.Preferred,
             QSizePolicy.Policy.Minimum,

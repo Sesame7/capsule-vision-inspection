@@ -22,6 +22,7 @@ from capsule_vision.application.archive_links import relocated_image_path
 from capsule_vision.application.history import HistoryFinding
 from capsule_vision.inference import BoundingRect
 
+from .direction import LTR
 from .finding_overlay import draw_findings, finding_caption
 from .production_presentation import image_transform
 from .style import Style, theme_colors
@@ -66,6 +67,7 @@ class HistoryImageViewport(QWidget):
         self, image: QImage, findings: tuple[HistoryFinding, ...], parent: QWidget
     ) -> None:
         super().__init__(parent)
+        self.setLayoutDirection(LTR)
         self._panel_slant = 0
         self.empty_text = ""
         self.set_image(image, findings)

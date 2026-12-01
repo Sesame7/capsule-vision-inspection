@@ -22,6 +22,7 @@ from capsule_vision.inspection.production import (
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import technical_run
 from .production_presentation import (
     Indicator,
     channel_indicator,
@@ -294,11 +295,17 @@ class CameraCard(QFrame):
                     if progress
                     else ("pending",) * 4
                 )
-                detail = "; ".join(
-                    f"#{progress.cycles[i] if progress and i < len(progress.cycles) else '—'}: {text(state, self.language)}"
-                    for i, state in enumerate(button.states)
+                cycles = progress.cycles if progress else ()
+                descriptions: list[str] = []
+                for i, state in enumerate(button.states):
+                    cycle = cycles[i] if i < len(cycles) else "—"
+                    number = technical_run(f"#{cycle}", self.language)
+                    descriptions.append(f"{number}: {text(state, self.language)}")
+                detail = "; ".join(descriptions)
+                identity = technical_run(
+                    f"{layout.camera_id} CH{slot.channel_id}", self.language
                 )
-                button.setToolTip(f"{layout.camera_id} CH{slot.channel_id} · {detail}")
+                button.setToolTip(f"{identity} · {detail}")
                 button.setAccessibleName(button.toolTip())
                 button.setStyleSheet("")
                 self._indicator_styles[index] = None
@@ -320,7 +327,9 @@ class CameraCard(QFrame):
                 button.setStyleSheet(
                     f"border: 1px solid {palette.warning if error else 'transparent'}; border-radius: 8px;"
                 )
-            description = f"{layout.camera_id} · {text('channel', self.language)} {slot.channel_id} · {text(state.value, self.language)}"
+            camera = technical_run(str(layout.camera_id), self.language)
+            position = technical_run(str(slot.channel_id), self.language)
+            description = f"{camera} · {text('channel', self.language)} {position} · {text(state.value, self.language)}"
             button.setToolTip(description)
             button.setAccessibleName(description)
         result = self.result
@@ -332,7 +341,7 @@ class CameraCard(QFrame):
         self.identity.setText(f"{number}{' !' if technical else ''}")
         name = (
             f"{text('camera_number', self.language).format(number=number)} "
-            f"({self.camera_layout.camera_id})"
+            + technical_run(f"({self.camera_layout.camera_id})", self.language)
         )
         for widget in (self.identity_group, self.identity, self.camera_icon):
             widget.setToolTip(name)
@@ -359,7 +368,10 @@ class CameraCard(QFrame):
             else name
         )
         self.viewport.setToolTip(
-            f"{name} · #{frame.frame_id.cycle_id} · {frame.frame_id.sequence}"
+            f"{name} · "
+            + technical_run(
+                f"#{frame.frame_id.cycle_id} · {frame.frame_id.sequence}", self.language
+            )
             if frame is not None and not self.viewport.image.isNull()
             else name
         )

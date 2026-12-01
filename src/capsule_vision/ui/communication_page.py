@@ -120,8 +120,9 @@ from capsule_vision.localization.languages import Language
 from capsule_vision.web.runtime import WebRuntime
 
 from .alarm_monitor_panel import AlarmMonitorPanel
+from .direction import LTR, message_box, technical_columns, technical_run
 from .future_delivery import FutureDelivery
-from .image_tools import image_icon
+from .image_tools import image_icon, navigation_image_icon
 from .permissions import failure_key, permits
 from .reporting_panel import ReportingPanel
 from .style import (
@@ -445,9 +446,11 @@ class CommunicationPage(QWidget):
         self._diagnostic_modbus = False
         self._inputs.append(self.protocol)
         self.host = QLineEdit("127.0.0.1")
+        self.host.setLayoutDirection(LTR)
         self.host.setMaxLength(64)
         self.port = self._spin(1, 65535, 9600)
         self.timeout = QDoubleSpinBox()
+        self.timeout.setLayoutDirection(LTR)
         self.timeout.setRange(0.05, 30)
         self.timeout.setDecimals(2)
         self.timeout.setSingleStep(0.1)
@@ -567,6 +570,7 @@ class CommunicationPage(QWidget):
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
         actions = QHBoxLayout(self.watch_actions)
+        actions.setAlignment(Qt.AlignmentFlag.AlignLeading)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(Style.small // 2)
         self.watch_once = self._button("comm_watch_once", self.read_watch_once)
@@ -586,6 +590,7 @@ class CommunicationPage(QWidget):
         self.watch_status.setTextFormat(Qt.TextFormat.PlainText)
         watch.addWidget(self.watch_status)
         self.watch_table = QTableWidget(0, 5)
+        technical_columns(self.watch_table, 1, 2, 3, 4)
         self.watch_table.setObjectName("commWatchTable")
         self.watch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.watch_table.verticalHeader().hide()
@@ -612,6 +617,7 @@ class CommunicationPage(QWidget):
         self.address = self._spin(0, 32767, 100)
         self.address.setPrefix("D")
         self.write_values = QLineEdit("4321")
+        self.write_values.setLayoutDirection(LTR)
         self.write_values.setMaxLength(7000)
         self._inputs.append(self.write_values)
         self._field(manual, "comm_area", self.area, 0, 0)
@@ -728,7 +734,7 @@ class CommunicationPage(QWidget):
         self.manual_button.setIcon(
             shell_icon("chevron", color)
             if self.manual_button.isChecked()
-            else image_icon("next", color)
+            else navigation_image_icon(self, "next", color)
         )
         self.manual_button.setIconSize(QSize(Style.icon, Style.icon))
 
@@ -998,11 +1004,12 @@ class CommunicationPage(QWidget):
             return ""
         parts = [
             text("comm_effective_endpoint", self.language),
-            protocol_name(saved),
-            f"{saved.host}:{saved.port}",
+            technical_run(protocol_name(saved), self.language),
+            technical_run(f"{saved.host}:{saved.port}", self.language),
         ]
         if self.timeout.value() != saved.timeout:
-            parts.append(f"{text('short_timeout', self.language)} {saved.timeout:g} s")
+            duration = technical_run(f"{saved.timeout:g} s", self.language)
+            parts.append(f"{text('short_timeout', self.language)} {duration}")
         if isinstance(saved, FinsUdpEndpoint) and self.protocol.currentIndex() == 0:
             for key, route, fields in (
                 ("comm_destination", saved.destination, self.destination),
@@ -1010,9 +1017,8 @@ class CommunicationPage(QWidget):
             ):
                 values = (route.network, route.node, route.unit)
                 if tuple(field.value() for field in fields) != values:
-                    parts.append(
-                        f"{text(key, self.language)} {'.'.join(map(str, values))}"
-                    )
+                    address = technical_run(".".join(map(str, values)), self.language)
+                    parts.append(f"{text(key, self.language)} {address}")
         return " · ".join(parts)
 
     def _web_draft(self) -> WebPreferences | None:
@@ -1325,7 +1331,7 @@ class CommunicationPage(QWidget):
             or not self.discard_settings.isEnabled()
         ):
             return
-        dialog = QMessageBox(self)
+        dialog = message_box(self)
         dialog.setWindowTitle(text("comm_discard", self.language))
         dialog.setText(text("comm_discard_question", self.language))
         accept = dialog.addButton(
@@ -1380,7 +1386,7 @@ class CommunicationPage(QWidget):
             self._after_settings_save = saved
             return True
 
-        dialog = QMessageBox(self)
+        dialog = message_box(self)
         dialog.setObjectName("connectionsCloseDraft")
         dialog.setWindowTitle(text("nav_connections", self.language))
         dialog.setText(text("unsaved", self.language))
@@ -1477,6 +1483,7 @@ class CommunicationPage(QWidget):
 
     def _spin(self, minimum: int, maximum: int, value: int) -> QSpinBox:
         spin = QSpinBox()
+        spin.setLayoutDirection(LTR)
         spin.setRange(minimum, maximum)
         spin.setValue(value)
         spin.setMinimumHeight(Style.touch)
@@ -1628,7 +1635,7 @@ class CommunicationPage(QWidget):
         set_button_caption(
             self.save_settings,
             text("save", language),
-            button_width(self.save_settings, ("save",), padding=2),
+            button_width(self.save_settings, ("save",), language, padding=2),
         )
         self.save_settings.setToolTip(text("comm_save_settings", language))
         self.save_settings.setAccessibleName(self.save_settings.toolTip())
@@ -1670,17 +1677,20 @@ class CommunicationPage(QWidget):
         set_button_caption(
             self.manual_button,
             text("comm_registers", language),
-            button_width(self.manual_button, ("comm_registers",)),
+            button_width(self.manual_button, ("comm_registers",), language),
         )
         self._watch_auto_width = button_width(
             self.watch_auto,
             ("comm_watch_auto_short", "comm_watch_stop_short"),
+            language,
             padding=2,
         )
         set_button_caption(
             self.watch_once,
             text("comm_watch_once_short", language),
-            button_width(self.watch_once, ("comm_watch_once_short",), padding=2),
+            button_width(
+                self.watch_once, ("comm_watch_once_short",), language, padding=2
+            ),
         )
         self.watch_once.setAccessibleName(text("comm_watch_once", language))
         for button in (self.watch_once, self.watch_auto):
@@ -1855,7 +1865,9 @@ class CommunicationPage(QWidget):
             )
             self.watch_selector.addItem(f"{name} · {address}")
             self.watch_selector.setItemData(
-                index, f"{name} · {address}", Qt.ItemDataRole.ToolTipRole
+                index,
+                f"{name} · {technical_run(address, self.language)}",
+                Qt.ItemDataRole.ToolTipRole,
             )
             error = self._watch_errors[index]
             for offset in range(group.count):
@@ -2344,7 +2356,8 @@ class CommunicationPage(QWidget):
             button.setToolTip(tip)
             button.setAccessibleDescription(tip)
         group = (
-            self.watch_selector.currentText() or self.watch_selector.placeholderText()
+            self.watch_selector.currentData(Qt.ItemDataRole.ToolTipRole)
+            or self.watch_selector.placeholderText()
         )
         self.watch_selector.setToolTip(group)
         self.watch_selector.setAccessibleDescription(group)
@@ -2360,7 +2373,9 @@ class CommunicationPage(QWidget):
         key = "comm_closing" if self._closing else self._write_state
         message = text(key, self.language)
         if key == "comm_write_rejected" and self._write_end_code is not None:
-            message += f" · 0x{self._write_end_code:04X}"
+            message += " · " + technical_run(
+                f"0x{self._write_end_code:04X}", self.language
+            )
         if not self._closing and self._write_cause:
             message += f" · {text(self._write_cause, self.language)}"
         self.status.setText(message)
@@ -2376,7 +2391,7 @@ class CommunicationPage(QWidget):
                 self.language,
             )
             + " · "
-            + self._response_description(self._last_write)
+            + technical_run(self._response_description(self._last_write), self.language)
             if self._last_write
             else ""
         )
@@ -2417,7 +2432,9 @@ class CommunicationPage(QWidget):
             last_read = (
                 text("comm_last_read", self.language)
                 + " "
-                + self._watch_success.astimezone().strftime("%H:%M:%S")
+                + technical_run(
+                    self._watch_success.astimezone().strftime("%H:%M:%S"), self.language
+                )
             )
         self.watch_status.setText(watch_text + (" · " + last_read if last_read else ""))
         self.watch_status.setToolTip("")

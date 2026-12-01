@@ -30,7 +30,7 @@ from capsule_vision.application.identity_models import IdentityError, Role
 from capsule_vision.application.records_query import RecordsScope, scoped_audit_page
 from capsule_vision.localization.audit_wording import audit_text, has_approved_wording
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import LANGUAGES, Language
+from capsule_vision.localization.languages import Language
 
 from .audit_accounts import AuditAccounts
 from .future_delivery import FutureDelivery
@@ -107,7 +107,7 @@ class AuditPage(HistoryEventTable):
         self.navigation_language(language)
         self.accounts.set_language(language)
         outcome = max(
-            (outcome_caption(code, lang) for code in _OUTCOMES for lang in LANGUAGES),
+            (outcome_caption(code, language) for code in _OUTCOMES),
             key=self.table.fontMetrics().horizontalAdvance,
         )
         self.columns(

@@ -32,7 +32,7 @@ from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_event_table import local_day_bounds
 from capsule_vision.ui.records_filters import OptionalDate, RecordsFilters
-from capsule_vision.ui.style import Theme, theme_colors
+from capsule_vision.ui.style import Style, Theme, theme_colors
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -88,6 +88,9 @@ def test_tab_gutters_and_closed_filter_captions(
         ):
             tabs.setCurrentWidget(page)
             qapp.processEvents()
+            assert Style.touch <= combo.width() <= 208
+            # Exercise the same paint path under a constrained caption budget.
+            combo.setFixedWidth(128)
             option = QStyleOptionComboBox()
             combo.initStyleOption(option)
             field = combo.style().subControlRect(
@@ -96,7 +99,7 @@ def test_tab_gutters_and_closed_filter_captions(
                 QStyle.SubControl.SC_ComboBoxEditField,
                 combo,
             )
-            assert 10 <= field.x() <= 12 and combo.width() == 176
+            assert 10 <= field.x() <= 12
             full = text(key, "so")
             expected = option.fontMetrics.elidedText(
                 full, Qt.TextElideMode.ElideRight, field.width()

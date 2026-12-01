@@ -19,6 +19,7 @@ from capsule_vision.application.report_scope import ReportRequest
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import file_dialog_options
 from .future_delivery import FutureDelivery
 from .image_tools import image_icon
 from .permissions import failure_key, permits
@@ -133,7 +134,9 @@ class RecordsExport(QPushButton):
             self._icon_state = icon
         caption = text("cancel", self.language) if active else "PDF"
         self.setText(caption)
-        self.setFixedWidth(button_width(self, ("cancel",)))
+        self.setFixedWidth(
+            button_width(self, ("cancel",), self.language, literal="PDF")
+        )
         report_key, missing_reason = self.missing
         reason = ""
         if not allowed:
@@ -181,6 +184,7 @@ class RecordsExport(QPushButton):
         self._admitted = (request, self.batch_label)
         report_language = pdf_language(language)
         chooser = QFileDialog(self.window(), text(key, language))
+        chooser.setOptions(chooser.options() | file_dialog_options(self))
         self.chooser = chooser
         chooser.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         chooser.setNameFilter("PDF (*.pdf)")

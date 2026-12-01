@@ -15,7 +15,7 @@ from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 from capsule_vision.ui.batch_dialog import BatchDialog
 from capsule_vision.ui.main_window import MainWindow, PlayerButton
-from capsule_vision.ui.style import Theme
+from capsule_vision.ui.style import Style, Theme
 
 
 def assert_player_fit(window: MainWindow) -> None:
@@ -65,10 +65,6 @@ def test_player_focus_and_geometry_survive_navigation_changes(
     qapp.processEvents()
     before = window.bridge.application.snapshot()
     ordinary = window.summary.height()
-    slots = tuple(
-        button.geometry()
-        for button in (window.buttons[key] for key in ("operation", "pause", "stop"))
-    )
     clicks: list[bool] = []
     starts: list[bool] = []
     start.clicked.connect(lambda checked=False: clicks.append(checked))
@@ -87,16 +83,18 @@ def test_player_focus_and_geometry_survive_navigation_changes(
         assert window.summary.height() == ordinary
         assert_player_fit(window)
         assert start.hasFocus() and window.navigation[0].isChecked()
+        stop = window.buttons["stop"]
         assert (
-            tuple(
-                window.buttons[key].geometry() for key in ("operation", "pause", "stop")
-            )
-            == slots
+            stop.mapTo(window.summary, stop.rect().topRight()).x()
+            >= window.summary.width() - 2 * Style.space
         )
         assert not clicks and not starts
     QTest.keyClick(start, Qt.Key.Key_Space)
     assert clicks == [False] and starts == [True]
     assert window.bridge.application.snapshot() == before and not session.cycles
+    slots = tuple(
+        window.buttons[key].geometry() for key in ("operation", "pause", "stop")
+    )
     # Reset stays a separate square in its reserved context slot.
     window.bridge.snapshot_changed.emit(
         replace(before, state=ApplicationState.FAULT, runtime_owned=False)

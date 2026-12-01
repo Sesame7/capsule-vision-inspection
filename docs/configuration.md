@@ -146,7 +146,16 @@ icon-only action names remain localized. Routine explanations that repeat labels
 states or other controls are omitted. Tooltips identify actions, explain essential
 operation limits, or retain elided identities and specific operator-recovery
 information. Routine runtime telemetry and diagnostic expansions are omitted.
-Layout is left-to-right. Qt visual acceptance uses the normal application fonts
+Each language identity declares its horizontal Qt layout direction. All 64 released
+codes use LTR. Direction metadata for Literary Chinese (`lzh`) and Arabic (`ar`)
+does not register either code for selection, validation or persistence. There is
+one saved language preference. The portable viewer owns its selection in memory.
+Literary Chinese uses horizontal Han text in authored order with an installed
+Chinese serif and system fallback. Its calendar uses the Traditional Chinese
+locale on the supported Qt runtime. Technical editors
+retain the original value, sign, separators and units. PDF language selection
+and the Web observer use their existing policies.
+Qt visual acceptance uses the normal application fonts
 at the [portrait and landscape workstation profiles](field-ui-validation.md#native-screenshots-and-geometry).
 Windows must provide fonts for the selected script,
 including Georgian, Armenian, Vietnamese marks, Thai, Indic scripts, Sinhala,
@@ -348,7 +357,7 @@ The Administrator's resizable Manage Users dialog prefers 850×500 Qt logical pi
 bounded by the available screen work area on first display. Its read-only,
 single-selection table sizes Role, Status and Last Login for their localized
 headings and values, including the local date and time to the minute. Username
-uses the remaining viewport width. Headers and cells align left. When a selected
+uses the remaining viewport width. Headers and cells align to the leading edge. When a selected
 username is elided, its full original value appears once above the account actions.
 Full cell values are available through tooltips and accessibility. Disabled
 accounts remain in the list. Additional accounts scroll within the dialog.
@@ -359,7 +368,7 @@ accessible text include both enablement and auto-login status. Set Auto authoriz
 the selected eligible Operator, replacing any prior authorization. Clear Auto
 revokes the selected Operator's authorization. New User and icon-only Refresh
 form the general action group. Change Role, Enable/Disable User, Reset Password
-and Set/Clear Auto form the selected-account group. This group sits to the right
+and Set/Clear Auto form the selected-account group. This group occupies the trailing side
 when it fits, moves below the general actions when needed, and can wrap within
 that space. Set and Clear share one button width. Chinese and English use compact
 auto-login captions.
@@ -1473,13 +1482,13 @@ another Recipe or modifying application references. Runtime editing locks apply
 again when confirmed, and persistence errors stay observable.
 Cameras owns source setup and canvas-first Machine ROI editing. Apply ROI,
 Common size and Distribute evenly reject invalid bounds atomically.
-Cameras places the source controls to the left of the ROI editor when the
+Cameras places the source controls at the leading side of the ROI editor when the
 landscape workspace has room for a usable source column and the image toolbars.
 At 1920×1080 the column is about 420 logical pixels wide. Cards appear in
 configured order and scroll vertically when needed. The rounded Folder/Basler
 switch stays above the cards and moves its selected thumb without animation.
-Loop/FPS or connection/discovery controls align right when they fit beside the
-switch and wrap below it otherwise.
+Loop/FPS or connection/discovery controls align to the trailing edge when they
+fit beside the switch and wrap below it otherwise.
 Portrait and narrower workspaces keep the cards above the editor in two columns,
 or three when at least 1092 logical pixels are available for cards. The layout
 is independent of reference image aspect ratio and retains the selected camera,

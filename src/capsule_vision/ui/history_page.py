@@ -58,6 +58,7 @@ from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.localization.catalog import CAPSULE_REASON_KEYS, text
 from capsule_vision.localization.languages import Language
 
+from .direction import LTR, technical_columns, technical_run
 from .future_delivery import FutureDelivery
 from .history_event_table import (
     fit_record_columns,
@@ -66,7 +67,7 @@ from .history_event_table import (
 )
 from .history_image import HistoryImageDialog, read_archived_png
 from .history_result_filter import HistoryResultFilter
-from .image_tools import image_icon
+from .image_tools import navigation_image_icon
 from .style import Style, button_width, theme_colors
 
 _COUNT_SEPARATOR = "\u2009·\u2009"
@@ -217,7 +218,11 @@ class _ResultDelegate(QStyledItemDelegate):
                 count_width,
             )
             spans = ((caption, metrics.horizontalAdvance(caption), left),)
-        x = rect.x()
+        count_span = sum(width for _, width, _ in spans)
+        count_rect = QStyle.visualRect(
+            option.direction, rect, QRect(rect.x(), rect.y(), count_span, rect.height())
+        )
+        x = count_rect.x()
         for value, width, alignment in spans:
             painter.drawText(
                 QRect(x, rect.y(), width, rect.height()),
@@ -227,15 +232,21 @@ class _ResultDelegate(QStyledItemDelegate):
             x += width
         if suffix:
             painter.setPen(QColor(colors.warning))
-            error_width = rect.right() - x + 1
+            error_width = rect.width() - count_span
             error = metrics.elidedText(
-                suffix if x > rect.x() else suffix.removeprefix(_COUNT_SEPARATOR),
+                suffix if count_span else suffix.removeprefix(_COUNT_SEPARATOR),
                 Qt.TextElideMode.ElideRight,
                 error_width,
             )
             painter.drawText(
-                QRect(x, rect.y(), error_width, rect.height()),
-                left | Qt.AlignmentFlag.AlignVCenter,
+                QStyle.visualRect(
+                    option.direction,
+                    rect,
+                    QRect(rect.x() + count_span, rect.y(), error_width, rect.height()),
+                ),
+                QStyle.visualAlignment(
+                    option.direction, left | Qt.AlignmentFlag.AlignVCenter
+                ),
                 error,
             )
         painter.restore()
@@ -383,9 +394,11 @@ class HistoryPage(QWidget):
         self.cycles.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Fixed
         )
+        technical_columns(self.cycles, 0, 1, 2)
         self.cycles.setItemDelegateForColumn(5, _ResultDelegate(self.cycles))
         root.addWidget(self.cycles, 1)
         self.channels = self._table(7, "historyChannels")
+        self.channels.setLayoutDirection(LTR)
         self.channels.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectItems
         )
@@ -499,7 +512,8 @@ class HistoryPage(QWidget):
             button.setFixedSize(Style.touch, Style.touch)
             button.setIconSize(QSize(Style.icon, Style.icon))
             button.setIcon(
-                image_icon(
+                navigation_image_icon(
+                    self,
                     "previous"
                     if button is self.newer
                     else "next"
@@ -510,10 +524,21 @@ class HistoryPage(QWidget):
             )
             button.setAccessibleName(text(key, self.language))
             button.setToolTip(text(key, self.language))
-        self.result.setFixedWidth(176)
+        self.result.setFixedWidth(
+            min(
+                208,
+                max(
+                    self.result.sizeHint().width(),
+                    self.result.fontMetrics().horizontalAdvance(
+                        text("history_all", self.language)
+                    )
+                    + 44,
+                ),
+            )
+        )
         desired_row = self.filter_bar.sizeHint().width()
         self.image_button.setFixedWidth(
-            button_width(self.image_button, ("history_open_image",))
+            button_width(self.image_button, ("history_open_image",), self.language)
         )
         action_width = 3 * width + 3 * Style.small
         wrapped = self.workspace.width() < desired_row + action_width
@@ -545,9 +570,8 @@ class HistoryPage(QWidget):
                     for r in self._data.records[:1]
                     for c in r.cameras
                 ),
-                default=max(
-                    matrix_metrics.horizontalAdvance(text("history_camera", lang))
-                    for lang in ("zh", "en", self.language)
+                default=matrix_metrics.horizontalAdvance(
+                    text("history_camera", self.language)
                 ),
             )
             + padding,
@@ -1003,15 +1027,15 @@ class HistoryPage(QWidget):
             return
         language = self.language
         title = (
-            f"{text('history_archived_image', language)} · {camera.camera} · "
-            f"{text('history_cycle', language)} {record.cycle_id}"
+            f"{text('history_archived_image', language)} · {technical_run(str(camera.camera), language)} · "
+            f"{text('history_cycle', language)} {technical_run(str(record.cycle_id), language)}"
         )
         time_caption, _ = record_time(record.context.completed_at, milliseconds=True)
         item = self.channels.currentItem()
         channel: object = item.data(Qt.ItemDataRole.UserRole) if item else None
-        parts = [time_caption]
+        parts = [technical_run(time_caption, language)]
         if isinstance(channel, HistoryChannel):
-            parts.append(f"CH{channel.channel:02d}")
+            parts.append(technical_run(f"CH{channel.channel:02d}", language))
         parts.extend(self._channel_summary(channel, camera).splitlines())
         self.image_dialog = HistoryImageDialog(
             self,

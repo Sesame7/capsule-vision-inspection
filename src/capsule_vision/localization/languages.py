@@ -138,6 +138,17 @@ LANGUAGES: tuple[Language, ...] = (
 )
 
 
+type LayoutDirection = Literal["ltr", "rtl"]
+
+# Direction metadata alone never admits a code to preferences or the selector.
+_LAYOUT_DIRECTIONS: dict[str, LayoutDirection] = dict.fromkeys(LANGUAGES, "ltr")
+_LAYOUT_DIRECTIONS.update({"lzh": "rtl", "ar": "rtl"})
+
+
+def layout_direction(language: str) -> LayoutDirection:
+    return _LAYOUT_DIRECTIONS[language]
+
+
 def is_language(value: object) -> TypeGuard[Language]:
     return isinstance(value, str) and value in LANGUAGES
 

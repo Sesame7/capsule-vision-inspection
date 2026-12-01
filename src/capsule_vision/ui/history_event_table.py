@@ -35,8 +35,9 @@ from capsule_vision.localization.languages import Language
 from capsule_vision.localization.record_text import readable_value as readable_value
 from capsule_vision.localization.record_text import record_reason as record_reason
 
+from .direction import technical_columns
 from .history_result_filter import RecordsFilterCombo
-from .image_tools import image_icon
+from .image_tools import navigation_image_icon
 from .style import Style, theme_colors
 
 
@@ -110,20 +111,13 @@ def fit_record_columns(
     header = (
         table.header() if isinstance(table, QTreeWidget) else table.horizontalHeader()
     )
-    titles = header.fontMetrics()
+    headings: list[int] = []
     minimums: list[int] = []
     preferred: list[int] = []
-    for key, short, common, _ in columns:
-        # Budget representative localized headings independent of the active page.
-        # Unusually long captions can elide without displacing business values.
-        title = max(
-            titles.horizontalAdvance(text(key, lang))
-            for lang in ("zh", "en", "de", "el")
-        )
-        minimum = max(
-            header.minimumSectionSize(),
-            max(title, body.horizontalAdvance(short)) + padding,
-        )
+    for col, (_, short, common, _) in enumerate(columns):
+        heading = max(header.minimumSectionSize(), header.sectionSizeHint(col))
+        headings.append(heading)
+        minimum = max(heading, body.horizontalAdvance(short) + padding)
         minimums.append(minimum)
         preferred.append(max(minimum, body.horizontalAdvance(common) + padding))
     weights = tuple(weight for _, _, _, weight in columns)
@@ -133,11 +127,12 @@ def fit_record_columns(
     elif available >= sum(minimums):
         widths = minimums
         weights = tuple(p - m for m, p in zip(minimums, preferred, strict=True))
+    elif available >= sum(headings):
+        widths = headings
+        weights = tuple(m - h for m, h in zip(minimums, headings, strict=True))
     else:
-        # Large fonts can make even the short samples exceed the viewport.
-        # Let the delegate elide them within Qt's actual section minimum.
         widths = [header.minimumSectionSize()] * len(columns)
-        weights = tuple(m - base for m, base in zip(minimums, widths, strict=True))
+        weights = tuple(h - base for h, base in zip(headings, widths, strict=True))
     extra = max(0, available - sum(widths))
     total, used = max(1, sum(weights)), 0
     for col, (base, weight) in enumerate(zip(widths, weights, strict=True)):
@@ -167,10 +162,8 @@ class RecordsPage(QWidget):
         self.kind.setObjectName("recordFilter")
         self.kind.currentTextChanged.connect(self.kind.setToolTip)
         self.kind.setMinimumHeight(Style.touch)
-        self.kind.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.kind.setFixedWidth(176)
+        self.kind.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.kind.setMaximumWidth(208)
         bar.addWidget(self.kind)
         bar.addStretch(1)
         self.newer, self.older, self.refresh_button = (
@@ -192,7 +185,7 @@ class RecordsPage(QWidget):
             (self.older, "next", "next_page"),
             (self.refresh_button, "refresh", "history_refresh"),
         ):
-            b.setIcon(image_icon(icon, theme_colors(self).primary))
+            b.setIcon(navigation_image_icon(self, icon, theme_colors(self).primary))
             b.setIconSize(QSize(Style.icon, Style.icon))
             b.setAccessibleName(text(key, language))
             b.setToolTip(b.accessibleName())
@@ -205,6 +198,7 @@ class HistoryEventTable(RecordsPage):
         assert isinstance(root, QVBoxLayout)
         self.table = QTableWidget(0, 5)
         self.table.setObjectName(name + "Records")
+        technical_columns(self.table, 0)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -274,11 +268,13 @@ class HistoryEventTable(RecordsPage):
         notices: tuple[str, ...] = (),
         caption: Callable[[str, Language], str] = text,
     ) -> None:
+        leading = "right" if self.isRightToLeft() else "left"
+        direction = "rtl" if self.isRightToLeft() else "ltr"
         lines = [f"<p style='margin: 2px 0'>{escape(notice)}</p>" for notice in notices]
         for table in tables:
             widths = (28, 36, 36) if len(table.headers) == 3 else (40, 60)
             headings = "".join(
-                f'<th align="left" width="{width}%">{escape(value)}</th>'
+                f'<th align="{leading}" width="{width}%">{escape(value)}</th>'
                 for width, value in zip(widths, table.headers, strict=True)
             )
             rows = "".join(
@@ -293,7 +289,7 @@ class HistoryEventTable(RecordsPage):
                 for row in table.rows
             )
             lines.append(
-                '<table width="100%" cellpadding="3" cellspacing="1">'
+                f'<table dir="{direction}" width="100%" cellpadding="3" cellspacing="1">'
                 f"<tr>{headings}</tr>{rows}</table>"
             )
         for key, value in fields:

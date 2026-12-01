@@ -161,8 +161,17 @@ def test_temporary_import_stays_frozen_and_failure_keeps_pixels(
     window.set_language("de")
 
     def choose_file(
-        parent: object, title: str, directory: str, name_filter: str
+        parent: object,
+        title: str,
+        directory: str,
+        name_filter: str,
+        selected_filter: str,
+        options: QFileDialog.Option,
     ) -> tuple[str, str]:
+        assert (
+            selected_filter == ""
+            and not options & QFileDialog.Option.DontUseNativeDialog
+        )
         assert parent is preview and not directory
         assert title == text("vision_import", "de")
         assert name_filter == f"{title} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)"

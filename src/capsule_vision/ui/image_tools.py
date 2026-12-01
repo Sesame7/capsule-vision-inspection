@@ -7,6 +7,12 @@ from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
 from .style import Style, camera_icon, shell_icon
 
 
+def navigation_image_icon(widget: QWidget, tool: str, color: str) -> QIcon:
+    if widget.isRightToLeft():
+        tool = {"next": "previous", "previous": "next"}.get(tool, tool)
+    return image_icon(tool, color)
+
+
 def image_icon(tool: str, color: str = Style.primary) -> QIcon:
     """Local vector tools with DPR-aware enabled/disabled states."""
     if tool == "capture":

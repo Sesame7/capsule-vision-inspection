@@ -27,11 +27,12 @@ from capsule_vision.configuration.alarm_definitions import AlarmDefinitions
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
-from .image_tools import ImageToolbar, image_icon
+from .direction import LTR, technical_columns
+from .image_tools import ImageToolbar, image_icon, navigation_image_icon
 from .style import (
     Style,
-    button_width,
     production_icon,
+    service_power_width,
     set_button_caption,
     set_service_status,
     set_service_title,
@@ -82,26 +83,33 @@ class AlarmMonitorPanel(QFrame):
         root.addLayout(header)
 
         self.protocol = QLineEdit("FINS/TCP")
+        self.protocol.setLayoutDirection(LTR)
         self.protocol.setReadOnly(True)
         self.host = QLineEdit("127.0.0.1")
+        self.host.setLayoutDirection(LTR)
         self.host.setMaxLength(64)
         self.host.setMinimumWidth(164)
         self.port = QSpinBox()
+        self.port.setLayoutDirection(LTR)
         self.port.setRange(1, 65535)
         self.port.setValue(9600)
         self.address = QSpinBox()
+        self.address.setLayoutDirection(LTR)
         self.address.setRange(0, FinsMemoryArea.W.word_count - 1)
         self.address.setValue(18)
         self.address.setPrefix("W")
         self.heartbeat_address = QSpinBox()
+        self.heartbeat_address.setLayoutDirection(LTR)
         self.heartbeat_address.setRange(0, FinsMemoryArea.W.word_count - 1)
         self.heartbeat_address.setValue(46)
         self.heartbeat_address.setPrefix("W")
         self.fault_address = QSpinBox()
+        self.fault_address.setLayoutDirection(LTR)
         self.fault_address.setRange(0, FinsMemoryArea.W.word_count - 1)
         self.fault_address.setValue(47)
         self.fault_address.setPrefix("W")
         self.running_address = QSpinBox()
+        self.running_address.setLayoutDirection(LTR)
         self.running_address.setRange(0, FinsMemoryArea.W.word_count - 1)
         self.running_address.setValue(16)
         self.running_address.setPrefix("W")
@@ -172,6 +180,7 @@ class AlarmMonitorPanel(QFrame):
         self.evidence_status.setTextFormat(Qt.TextFormat.PlainText)
         detail_layout.addWidget(self.evidence_status)
         self.table = QTableWidget(0, 4)
+        technical_columns(self.table, 1, 2)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -264,11 +273,7 @@ class AlarmMonitorPanel(QFrame):
         set_button_caption(
             self.enabled,
             action + (" *" if changed else ""),
-            button_width(
-                self.enabled,
-                ("plc_enable", "plc_disable", "web_turn_on", "web_turn_off"),
-                padding=2,
-            ),
+            service_power_width(self.enabled, self.language),
         )
         tip = text(
             "status_enable_tip" if self.can_manage else "permission_engineer",
@@ -365,6 +370,7 @@ class AlarmMonitorPanel(QFrame):
         set_service_status(
             self.status_indicator,
             self.status,
+            language,
             text(status_key, language),
             colors.secondary
             if offline
@@ -397,7 +403,7 @@ class AlarmMonitorPanel(QFrame):
         self.expand.setIcon(
             shell_icon("chevron", colors.primary)
             if self.expand.isChecked()
-            else image_icon("next", colors.primary)
+            else navigation_image_icon(self, "next", colors.primary)
         )
         count = len(definitions.signals) if definitions else "—"
         disclosure = text("alarm_signals", language).format(count=count)

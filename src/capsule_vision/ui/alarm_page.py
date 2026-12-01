@@ -12,7 +12,7 @@ from capsule_vision.application.identity_models import Role
 from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.configuration.alarm_definitions import CATEGORIES
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import LANGUAGES, Language
+from capsule_vision.localization.languages import Language
 
 from .future_delivery import FutureDelivery
 from .history_event_table import (
@@ -93,7 +93,7 @@ class AlarmPage(HistoryEventTable):
         self.kind.setCurrentIndex(max(0, self.kind.findData(selected)))
         self.kind.setAccessibleName(text("alarm_type", language))
         state = max(
-            (text(key, lang) for key in _STATE_CAPTIONS.values() for lang in LANGUAGES),
+            (text(key, language) for key in _STATE_CAPTIONS.values()),
             key=self.table.fontMetrics().horizontalAdvance,
         )
         self.columns(

@@ -168,7 +168,8 @@ def test_changed_selected_save_blocks_start_until_explicit_reselection(
             assert picker.recipes.toolTip() == hint
             assert hint in picker.recipes.accessibleName()
             assert operation.accessibleDescription() == hint
-            assert operation.geometry() == start_geometry and not operation.isEnabled()
+            assert operation.x() == start_geometry.x() and not operation.isEnabled()
+            assert operation.geometry().right() < window.buttons["pause"].x()
             assert (
                 not window.event_label.text() and window.event_label.toolTip() == hint
             )

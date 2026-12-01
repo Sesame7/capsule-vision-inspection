@@ -726,6 +726,8 @@ class RoleDialog(_AccountDialog):
 class DisableDialog(QMessageBox):
     def __init__(self, account: Account, revision: int, parent: QWidget) -> None:
         super().__init__(parent)
+        if parent.window().isRightToLeft():
+            self.setOption(QMessageBox.Option.DontUseNativeDialog)
         self.account, self.revision = account, revision
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setIcon(QMessageBox.Icon.Question)

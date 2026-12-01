@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -74,9 +75,10 @@ from capsule_vision.inference import read_model_labels
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import LTR, file_dialog_options, message_box
 from .editing import EditingCoordinator
 from .future_delivery import FutureDelivery
-from .image_tools import image_icon
+from .image_tools import image_icon, navigation_image_icon
 from .model_controls import ModelControls
 from .permissions import failure_key, permits
 from .process_parameters import ProcessParametersCard
@@ -186,7 +188,13 @@ class _LabelFlow(QLayout):
             if x > rect.x() and x + size.width() > rect.x() + rect.width():
                 x, y, height = rect.x(), y + height + self.spacing(), 0
             if not measure:
-                item.setGeometry(QRect(QPoint(x, y), size))
+                parent = self.parentWidget()
+                logical = QRect(QPoint(x, y), size)
+                item.setGeometry(
+                    QStyle.visualRect(parent.layoutDirection(), rect, logical)
+                    if parent is not None
+                    else logical
+                )
             x += size.width() + self.spacing()
             height = max(height, size.height())
         return y + height - rect.y()
@@ -322,6 +330,8 @@ class RecipePage(QWidget):
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(Style.small)
             label, line = QLabel(), QLineEdit()
+            if key == "product_code":
+                line.setLayoutDirection(LTR)
             line.setMinimumHeight(Style.touch)
             line.setMinimumWidth(180)
             line.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -462,6 +472,7 @@ class RecipePage(QWidget):
         path_row.setContentsMargins(0, 0, 0, 0)
         path_row.setSpacing(Style.small)
         self.archive_directory = QLineEdit()
+        self.archive_directory.setLayoutDirection(LTR)
         self.archive_directory.setMinimumHeight(Style.touch)
         self.archive_directory.setMinimumWidth(6 * Style.touch)
         self.archive_directory.textEdited.connect(self._archive_edited)
@@ -688,7 +699,7 @@ class RecipePage(QWidget):
         set_button_caption(
             primary,
             text("save", language),
-            button_width(primary, ("save",), padding=2),
+            button_width(primary, ("save",), language, padding=2),
         )
         for key, label in self.labels.items():
             label.setText(
@@ -729,7 +740,9 @@ class RecipePage(QWidget):
     def _set_tuning_icon(self, button: QPushButton, expanded: bool) -> None:
         color = theme_colors(self).primary
         button.setIcon(
-            shell_icon("chevron", color) if expanded else image_icon("next", color)
+            shell_icon("chevron", color)
+            if expanded
+            else navigation_image_icon(self, "next", color)
         )
 
     def showEvent(self, event: QShowEvent) -> None:
@@ -941,7 +954,10 @@ class RecipePage(QWidget):
         if not self.editable():
             return
         chosen = QFileDialog.getExistingDirectory(
-            self, text("archive_browse", self.language), self.archive_directory.text()
+            self,
+            text("archive_browse", self.language),
+            self.archive_directory.text(),
+            file_dialog_options(self, directory=True),
         )
         if chosen and self.editable():
             self.archive_directory.setText(chosen)
@@ -1145,7 +1161,7 @@ class RecipePage(QWidget):
     def _confirm_recipe_action(self, key: str, action: Callable[[], None]) -> None:
         if not self.editable() or self.session is None or self._dialog is not None:
             return
-        dialog = QMessageBox(self)
+        dialog = message_box(self)
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setWindowTitle(text(key, self.language))
         draft = self.session.draft
@@ -1494,6 +1510,7 @@ class RecipePage(QWidget):
                     check.setMinimumHeight(Style.touch)
                     controls.addWidget(check)
                     field = QLineEdit(pair)
+                    field.setLayoutDirection(LTR)
                     field.setPlaceholderText("0")
                     field.setFixedWidth(72)
                     field.setMinimumHeight(Style.touch)
@@ -1738,7 +1755,7 @@ class RecipePage(QWidget):
     def confirm_dirty(self, callback: Callable[[DirtyDecision], None]) -> None:
         if self._dialog is not None:
             return
-        dialog = QMessageBox(self)
+        dialog = message_box(self)
         dialog.setWindowTitle(text("page_recipe", self.language))
         dialog.setText(text("recipe_dirty_question", self.language))
         save = dialog.addButton(

@@ -285,8 +285,7 @@ for an explicitly approved change. The product requirements are:
 ### 8.3 Language-change stability
 
 - Keep the existing 64 language IDs, native-language selector, Chinese/English base catalog, and optional English fallback for keys whose current contract permits it. Do not weaken existing mandatory native coverage, including identity UI. Actions, captions, errors and accessible labels added by new features must use the existing localization system. Technical IDs/codes and user-defined names remain unchanged.
-- At a given supported window size, **when spare room exists**, use shaped text measurements/budgets across supported localized captions and relevant button states so language switching does **not unnecessarily resize controls, shift neighboring actions, or make rows jump**. Do not determine visual width by character count or reserve English-only sizes.
-- Stable widths are a preference conditioned on available space, **not** an absolute requirement to reserve the single longest translation at the expense of important content. In genuinely constrained layouts, reflow deliberately and keep required controls available.
+- Size ordinary controls from the current language’s shaped captions. Allow controls to move or reflow on language changes. Keep the Production player at the physical right and preserve the physical order of equipment and image evidence.
 - Buttons with state-dependent labels should reserve the required action budget so ordinary state changes do not move surrounding controls. Avoid unnecessary geometry changes on mere status/timer updates.
 - Preserve existing light/dark themes, readable glyph fallback, tooltips and accessibility; do not change the language catalog or font distribution as a side effect of layout work.
 
@@ -294,7 +293,7 @@ for an explicitly approved change. The product requirements are:
 
 - Validate relevant changed pages with **native Qt measurements and real screenshots** on the two Windows workstation profiles: portrait 1080×1920 at 100% and landscape 3840×2160 at 200% (approximately 1920×1080 logical pixels). Retain the field UI validation safeguards.
 - Use normal application fonts and representative Chinese, English and longer or complex-script examples across the two profiles and themes. Keep catalog correctness checks for all 64 locales. Smaller development windows and custom font sizes are outside visual acceptance.
-- Review whether a column is disproportionately compressed, whether relevant headers/values are legible, and whether switching languages/state visibly moves stable action groups despite available room. Do not declare success merely because no control overlaps or because full text appears in tooltips.
+- Review whether a column is disproportionately compressed, whether relevant headers/values are legible, and whether state updates move actions within a language or language switching changes physical order. Do not declare success merely because no control overlaps or because full text appears in tooltips.
 - A Windows field workstation can provide human screenshot/interaction confirmation when needed. **Isolated UI previews must not connect cameras, send PLC commands, change live configuration or touch customer data**; follow [field UI validation](field-ui-validation.md).
 
 ## 9. Explicit Preserve / Out of scope

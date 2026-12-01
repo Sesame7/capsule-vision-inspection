@@ -77,7 +77,6 @@ def test_account_menu_theme_and_language_in_workstation_navigation(
     bar, ui = window.navbar, window.identity_controls
     window.resize(width, height)
     QApplication.processEvents()
-    user_slot = bar.user.geometry()
     before = window.bridge.application.snapshot()
     selected: list[int] = []
     bar.page_selected.connect(selected.append)
@@ -85,7 +84,10 @@ def test_account_menu_theme_and_language_in_workstation_navigation(
     submit(ui, username="Admin", password=SECRET)
     until(lambda: ui.form is None)
     assert owner.snapshot().role is Role.ADMINISTRATOR
-    assert bar.user.geometry() == user_slot and "Admin" in bar.user.accessibleName()
+    assert (
+        bar.user.geometry().right() < bar.theme.x()
+        and "Admin" in bar.user.accessibleName()
+    )
     ui.menu.popup(bar.user.mapToGlobal(QPoint(0, bar.user.height())))
     until(ui.menu.isVisible)
     accessible = QAccessible.queryAccessibleInterface(ui.menu)
@@ -111,7 +113,7 @@ def test_account_menu_theme_and_language_in_workstation_navigation(
             assert window.language == language and window.pages.currentIndex() == 0
     ui.controls["identity_logout"].trigger()
     assert owner.snapshot().role is Role.GUEST
-    assert bar.user.geometry() == user_slot and selected == []
+    assert bar.user.geometry().right() < bar.theme.x() and selected == []
     assert window.bridge.application.snapshot() == before
 
 
@@ -121,7 +123,6 @@ def test_navigation_guest_and_logged_in_captions(
     window, owner = identity_screen
     bar, ui = window.navbar, window.identity_controls
     before = window.bridge.application.snapshot()
-    button_size = bar.user.size()
     guest = owner.snapshot()
     for language in VISUAL_LANGUAGES:
         window.set_language(language)
@@ -134,7 +135,7 @@ def test_navigation_guest_and_logged_in_captions(
         )
         assert ui.controls["identity_login"].text() == text("identity_login", language)
         assert not ui.menu.actions()[0].isVisible()
-        assert bar.user.size() == button_size and owner.snapshot() == guest
+        assert bar.user.geometry().right() < bar.theme.x() and owner.snapshot() == guest
 
     login(ui)
     authenticated = owner.snapshot()
@@ -152,7 +153,10 @@ def test_navigation_guest_and_logged_in_captions(
         )
         assert ui.menu.actions()[0].isVisible()
         assert ui.menu_identity.text() == bar.user.accessibleName()
-        assert bar.user.size() == button_size and owner.snapshot() == authenticated
+        assert (
+            bar.user.geometry().right() < bar.theme.x()
+            and owner.snapshot() == authenticated
+        )
     ui.logout()
     assert bar.user.text() == "Guest"
     assert window.bridge.application.snapshot() == before

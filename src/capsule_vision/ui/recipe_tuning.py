@@ -67,7 +67,8 @@ from capsule_vision.inspection.production.capsule import (
 from capsule_vision.localization.catalog import CAPSULE_REASON_KEYS, text
 from capsule_vision.localization.languages import Language
 
-from .image_tools import ImageToolbar, image_icon
+from .direction import LTR, file_dialog_options, technical_run
+from .image_tools import ImageToolbar, navigation_image_icon
 from .roi_canvas import RoiCanvas
 from .style import Style, camera_icon, theme_colors
 
@@ -419,6 +420,7 @@ class RecipeTuning(QWidget):
         ):
             label, spin = QLabel(), _LengthSpinBox(1 if key == "target_length" else 0)
             spin.setMinimumHeight(Style.touch)
+            spin.setLayoutDirection(LTR)
             spin.setFixedWidth(
                 spin.fontMetrics().horizontalAdvance("1000000")
                 + 2 * Style.space
@@ -450,6 +452,7 @@ class RecipeTuning(QWidget):
         self.sample.setFixedSize(Style.touch, Style.touch)
         self.sample.setIconSize(QSize(Style.icon, Style.icon))
         self.hue_label, self.hue = QLabel("H"), QSpinBox()
+        self.hue.setLayoutDirection(LTR)
         self.hue.setObjectName("recipeHue")
         self.hue.setRange(0, 179)
         self.hue.setSingleStep(1)
@@ -466,6 +469,7 @@ class RecipeTuning(QWidget):
         self.tolerance.setMinimumHeight(Style.touch)
         self.tolerance.setMinimumWidth(5 * Style.touch)
         self.tolerance_label = QLabel()
+        self.tolerance_label.setLayoutDirection(LTR)
         color_row.addWidget(self.hue_label)
         color_row.addWidget(self.hue)
         color_row.addWidget(self.swatch)
@@ -546,7 +550,7 @@ class RecipeTuning(QWidget):
             (self.sample, "sample"),
             (self.length_sample, "sample"),
         ):
-            button.setIcon(image_icon(tool, color))
+            button.setIcon(navigation_image_icon(self, tool, color))
         self._present_selection()
 
     def set_language(self, language: Language) -> None:
@@ -789,12 +793,19 @@ class RecipeTuning(QWidget):
                 )
             )
         check_name = text(mode, self.language)
-        header = f"{self.camera.camera_id} · CH{slot.channel_id:02d} · {caption} · {check_name} {status}"
+        camera_channel = technical_run(
+            f"{self.camera.camera_id} · CH{slot.channel_id:02d}", self.language
+        )
+        header = f"{camera_channel} · {caption} · {check_name} {status}"
         if mode == "size":
             body = view.body if view is not None and enabled and available else None
             actual = str(body.length) if body is not None else "—"
             s = settings.size
-            values = f"{text('length', self.language)} {actual} [{s.target_length - s.length_tolerance}, {s.target_length + s.length_tolerance}] px"
+            length = technical_run(
+                f"{actual} [{s.target_length - s.length_tolerance}, {s.target_length + s.length_tolerance}] px",
+                self.language,
+            )
+            values = f"{text('length', self.language)} {length}"
         else:
             hue = (
                 view.color.hue
@@ -802,7 +813,12 @@ class RecipeTuning(QWidget):
                 else None
             )
             actual = f"{hue:.2f}" if hue is not None else "—"
-            values = f"H {actual} · {text('target', self.language)} {settings.color.target_hue} ± {settings.color.hue_tolerance}"
+            current = technical_run(f"H {actual}", self.language)
+            target = technical_run(
+                f"{settings.color.target_hue} ± {settings.color.hue_tolerance}",
+                self.language,
+            )
+            values = f"{current} · {text('target', self.language)} {target}"
         return f"{header}\n{values}" + (f"\n{explanation}" if explanation else "")
 
     def update_settings(self) -> None:
@@ -1042,7 +1058,12 @@ class RecipeTuning(QWidget):
             return
         caption = text("vision_import", self.language)
         path, _ = QFileDialog.getOpenFileName(
-            self, caption, "", f"{caption} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)"
+            self,
+            caption,
+            "",
+            f"{caption} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)",
+            "",
+            file_dialog_options(self),
         )
         if path:
             self.load_image(Path(path))

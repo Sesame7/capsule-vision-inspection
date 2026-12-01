@@ -40,9 +40,10 @@ from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import technical_columns
 from .future_delivery import FutureDelivery
 from .history_event_table import RecordsPage, fit_record_columns, record_time
-from .image_tools import image_icon
+from .image_tools import navigation_image_icon
 from .style import Style, shell_icon, theme_colors
 
 _COLUMNS = (
@@ -118,9 +119,13 @@ class _BatchTree(QTreeWidget):
         icon = (
             shell_icon("chevron", color)
             if item.isExpanded()
-            else image_icon("next", color)
+            else navigation_image_icon(self, "next", color)
         )
-        x = rect.right() - self.indentation() // 2 + 1
+        x = (
+            rect.left() + self.indentation() // 2 - 1
+            if self.isRightToLeft()
+            else rect.right() - self.indentation() // 2 + 1
+        )
         icon.paint(painter, QRect(x - 8, rect.center().y() - 8, 16, 16))
 
 
@@ -165,6 +170,7 @@ class BatchesPage(RecordsPage):
         root = self.layout()
         assert isinstance(root, QVBoxLayout)
         self.table = _BatchTree()
+        technical_columns(self.table, 1, 2, 4, 5, 6, 7)
         self.table.setObjectName("batchRecords")
         self.table.setColumnCount(len(_COLUMNS))
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)

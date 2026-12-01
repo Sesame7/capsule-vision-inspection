@@ -19,17 +19,20 @@ from capsule_vision.localization.languages import Language, is_language
 
 from .alarm_page import AlarmPage
 from .batches_page import BatchesPage
+from .direction import LTR
 from .history_page import HistoryPage
 from .ng_capsules_page import NgCapsulesPage
 from .records_filters import RecordsFilters
 from .records_tabs import RecordsTabs
 from .shell import LanguageSelector
-from .style import Style, apply_theme
+from .style import Style, apply_theme, set_window_language
 
 
 class _PackagePath(QLabel):
     def __init__(self, path: str) -> None:
         super().__init__(path)
+        self.setLayoutDirection(LTR)
+        self.setAlignment(Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignLeft)
         self._path = path
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -102,6 +105,7 @@ class HistoryReviewWindow(QMainWindow):
             self.set_language(language)
 
     def set_language(self, language: Language) -> None:
+        set_window_language(self, language)
         caption = text("history_review_mode", language)
         self.setWindowTitle(f"Capsule Vision Inspection · {caption}")
         self.mode.setText(caption)

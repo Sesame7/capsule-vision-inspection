@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from PySide6.QtCore import QDate, QEvent, QLocale, QPoint, QSize, Qt, Signal, Slot
+from PySide6.QtCore import QDate, QEvent, QLocale, QSize, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QTextCharFormat
 from PySide6.QtWidgets import (
     QCalendarWidget,
@@ -28,9 +28,10 @@ from capsule_vision.application.records_query import (
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import LTR, popup_below, technical_run
 from .future_delivery import FutureDelivery
 from .history_event_table import local_day_bounds
-from .image_tools import image_icon
+from .image_tools import image_icon, navigation_image_icon
 from .style import Style, theme_colors
 
 
@@ -40,6 +41,7 @@ class OptionalDate(QLineEdit):
     def __init__(self, key: str) -> None:
         super().__init__()
         self.key = key
+        self.setLayoutDirection(LTR)
         self.language: Language = "zh"
         self.value: QDate | None = None
         self.setClearButtonEnabled(True)
@@ -72,7 +74,13 @@ class OptionalDate(QLineEdit):
         # Leave room for both the calendar and the clear action after styling
         # installs the actual font. The clear affordance must not hide the year.
         self.setFixedWidth(
-            max(176, self.fontMetrics().horizontalAdvance("2000-00-00") + 72)
+            max(
+                self.fontMetrics().horizontalAdvance("2000-00-00") + 72,
+                min(
+                    208,
+                    self.fontMetrics().horizontalAdvance(self.placeholderText()) + 48,
+                ),
+            )
         )
 
     def changeEvent(self, event: QEvent) -> None:
@@ -82,7 +90,7 @@ class OptionalDate(QLineEdit):
 
     def _open(self) -> None:
         self.calendar.setSelectedDate(self.value or QDate.currentDate())
-        self.popup.popup(self.mapToGlobal(QPoint(0, self.height())))
+        popup_below(self.popup, self)
         self.calendar.setFocus()
 
     def _typed(self, value: str) -> None:
@@ -102,7 +110,9 @@ class OptionalDate(QLineEdit):
                 + " · "
                 + (
                     text("records_date_retained", self.language).format(
-                        date=self.value.toString("yyyy-MM-dd")
+                        date=technical_run(
+                            self.value.toString("yyyy-MM-dd"), self.language
+                        )
                     )
                     if self.value is not None
                     else text("records_date_unset", self.language)
@@ -120,9 +130,12 @@ class OptionalDate(QLineEdit):
         self.language = language
         label = text(self.key, language)
         self.setPlaceholderText(label)
+        self._size_field()
         self.setAccessibleName(label)
         self._present_date(bool(self.property("dateInvalid")))
-        self.calendar.setLocale(QLocale(language))
+        self.calendar.setLocale(
+            QLocale("zh_TW" if str(language) == "lzh" else language)
+        )
         self.calendar.setAccessibleName(label)
         self.calendar.setFirstDayOfWeek(self.calendar.locale().firstDayOfWeek())
         color = theme_colors(self).primary
@@ -136,7 +149,7 @@ class OptionalDate(QLineEdit):
         ):
             button = self.calendar.findChild(QToolButton, name)
             if button is not None:
-                button.setIcon(image_icon(icon, color))
+                button.setIcon(navigation_image_icon(self.calendar, icon, color))
                 button.setIconSize(QSize(Style.icon, Style.icon))
         self.open_calendar.setToolTip(label)
         self.open_calendar.setText(label)
@@ -176,7 +189,7 @@ class RecordsFilters(QWidget):
         self.end = OptionalDate("records_to")
         self.batch = QPushButton()
         self.batch.setObjectName("recordsBatch")
-        self.batch.setFixedSize(208, Style.touch)
+        self.batch.setFixedHeight(Style.touch)
         for widget in (self.start, self.end, self.batch):
             row.addWidget(widget)
         self.popup = QMenu(self)
@@ -238,6 +251,14 @@ class RecordsFilters(QWidget):
                 self.language,
             )
         )
+        self.batch.setFixedWidth(
+            min(
+                208,
+                max(
+                    Style.touch, self.batch.fontMetrics().horizontalAdvance(value) + 48
+                ),
+            )
+        )
         self.batch.setText(
             self.batch.fontMetrics().elidedText(
                 value, Qt.TextElideMode.ElideRight, self.batch.width() - 40
@@ -248,7 +269,7 @@ class RecordsFilters(QWidget):
 
     def _open(self) -> None:
         self._search()
-        self.popup.popup(self.batch.mapToGlobal(QPoint(0, self.batch.height())))
+        popup_below(self.popup, self.batch)
         self.search.setFocus()
 
     def _search(self) -> None:
@@ -368,7 +389,9 @@ class RecordsFilters(QWidget):
             (self.previous, "previous", "previous_page"),
             (self.next, "next", "next_page"),
         ):
-            button.setIcon(image_icon(icon, theme_colors(self).primary))
+            button.setIcon(
+                navigation_image_icon(self, icon, theme_colors(self).primary)
+            )
             button.setToolTip(text(key, language))
             button.setAccessibleName(button.toolTip())
         self._caption()

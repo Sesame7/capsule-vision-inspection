@@ -22,7 +22,8 @@ from capsule_vision.configuration.process_parameters import (
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
-from .image_tools import image_icon
+from .direction import LTR, technical_run
+from .image_tools import navigation_image_icon
 from .style import Style, button_width, set_button_caption, shell_icon, theme_colors
 
 # Presentation order only. The catalog retains electrical ordering and owns IDs.
@@ -146,6 +147,7 @@ class ProcessParametersCard(QFrame):
                 label.setTextFormat(Qt.TextFormat.PlainText)
                 label.setWordWrap(True)
                 field = QLineEdit()
+                field.setLayoutDirection(LTR)
                 field.setMinimumWidth(0)
                 field.setMinimumHeight(Style.touch)
                 field.setPlaceholderText("—")
@@ -154,6 +156,7 @@ class ProcessParametersCard(QFrame):
                 stack = QStackedLayout(value)
                 stack.setContentsMargins(0, 0, 0, 0)
                 reading = QLabel()
+                reading.setLayoutDirection(LTR)
                 reading.setObjectName("processReading")
                 reading.setTextFormat(Qt.TextFormat.PlainText)
                 reading.setSizePolicy(
@@ -364,7 +367,7 @@ class ProcessParametersCard(QFrame):
         set_button_caption(
             self.view_plc,
             text("process_view_plc", language),
-            button_width(self.view_plc, ("process_view_plc",)),
+            button_width(self.view_plc, ("process_view_plc",), language),
         )
         self.view_plc.setAccessibleDescription(text("process_plc_hold", language))
         self.set_plc_available(self._plc_allowed)
@@ -392,7 +395,9 @@ class ProcessParametersCard(QFrame):
                 name=full,
                 minimum=parameter.minimum,
                 maximum=parameter.maximum,
-                addresses=f"D{parameter.address}–D{parameter.address + 1}",
+                addresses=technical_run(
+                    f"D{parameter.address}–D{parameter.address + 1}", language
+                ),
             )
             field.setToolTip(hint)
             field.setAccessibleDescription(hint)
@@ -408,7 +413,7 @@ class ProcessParametersCard(QFrame):
         self.expand.setIcon(
             shell_icon("chevron", colors.primary)
             if self.expand.isChecked()
-            else image_icon("next", colors.primary)
+            else navigation_image_icon(self, "next", colors.primary)
         )
 
     def _arrange(self) -> None:

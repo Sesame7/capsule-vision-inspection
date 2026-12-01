@@ -278,7 +278,6 @@ def test_open_image_button_opens_only_the_selected_cycle_and_camera_png(
             page.image_dialog is None
             and text("history_image_missing", "en") in page.channel_detail.toPlainText()
         )
-        slot = button.size()
         for language in VISUAL_LANGUAGES:
             page.set_language(language)
             qapp.processEvents()
@@ -288,7 +287,11 @@ def test_open_image_button_opens_only_the_selected_cycle_and_camera_png(
             assert_full_caption(button, text("history_open_image", language))
             assert button.accessibleName() == text("history_open_image", language)
             assert button.toolTip() == button.accessibleDescription() == str(photo)
-            assert button.isEnabled() and button.size() == slot
+            assert button.isEnabled() and button.height() >= Style.touch
+            assert (
+                button.fontMetrics().horizontalAdvance(button.text())
+                <= button.contentsRect().width()
+            )
             assert page.rect().contains(button.mapTo(page, button.rect().bottomRight()))
             row = page.cycles.currentRow()
             group = page.cycles.item(row, 2)
@@ -1685,9 +1688,10 @@ def test_bilingual_geometry_segments_top_pagination_and_calendar(
         matrix_body_height = (
             page.channels.height() - page.channels.horizontalHeader().height()
         )
-        columns = tuple(page.cycles.columnWidth(i) for i in range(6))
-        matrix_columns = tuple(page.channels.columnWidth(i) for i in range(7))
-        assert shared.batch.width() == 208 and page.result.width() == 176
+        assert (
+            Style.touch <= shared.batch.width() <= 208
+            and Style.touch <= page.result.width() <= 208
+        )
         assert (
             len(
                 {
@@ -1723,8 +1727,8 @@ def test_bilingual_geometry_segments_top_pagination_and_calendar(
         localized_geometry = tuple(
             QRect(widget.mapTo(page, QPoint()), widget.size()) for widget in widgets
         )
-        assert geometry[:7] == localized_geometry[:7]
-        assert geometry[9] == localized_geometry[9]
+        assert localized_geometry[2].right() < localized_geometry[3].left()
+        assert localized_geometry[7].top() > localized_geometry[6].bottom()
         # Native header glyph extents may differ between scripts. Preserve the
         # exact row body and contiguous list/matrix allocation, not that font metric.
         assert (
@@ -1738,8 +1742,15 @@ def test_bilingual_geometry_segments_top_pagination_and_calendar(
         )
         assert page.channels.y() == page.cycles.y() + page.cycles.height() + Style.small
         assert all(page.rect().contains(rect) for rect in localized_geometry)
-        assert columns == tuple(page.cycles.columnWidth(i) for i in range(6))
-        assert matrix_columns == tuple(page.channels.columnWidth(i) for i in range(7))
+        assert (
+            sum(page.cycles.columnWidth(i) for i in range(6))
+            == page.cycles.viewport().width()
+        )
+        assert all(
+            page.channels.columnViewportPosition(i)
+            < page.channels.columnViewportPosition(i + 1)
+            for i in range(6)
+        )
         assert filters == (
             shared.start.value,
             shared.scope.batch,
@@ -1750,13 +1761,13 @@ def test_bilingual_geometry_segments_top_pagination_and_calendar(
             text("execution_error", page.language) in page.channel_detail.toPlainText()
         )
         page.grab()
-        toolbar_geometry = tuple(
-            QRect(widget.mapTo(page, QPoint()), widget.size()) for widget in widgets[:7]
-        )
         for language in VISUAL_LANGUAGES:
             page.set_language(language)
             shared.set_language(language)
-            assert columns == tuple(page.cycles.columnWidth(i) for i in range(6))
+            assert (
+                sum(page.cycles.columnWidth(i) for i in range(6))
+                == page.cycles.viewport().width()
+            )
             result_header = page.cycles.horizontalHeaderItem(5)
             assert result_header and result_header.data(
                 Qt.ItemDataRole.AccessibleTextRole
@@ -1793,13 +1804,11 @@ def test_bilingual_geometry_segments_top_pagination_and_calendar(
             qapp.processEvents()
             assert shared.start.accessibleName() == text("records_from", language)
             assert shared.end.accessibleName() == text("records_to", language)
-            assert toolbar_geometry == tuple(
-                QRect(widget.mapTo(page, QPoint()), widget.size())
-                for widget in widgets[:7]
-            ), language
-            assert (
-                page.result.width() == 176
-            )  # Rare captions elide; full descriptions remain.
+            assert all(
+                page.rect().contains(QRect(w.mapTo(page, QPoint()), w.size()))
+                for w in widgets[:7]
+            )
+            assert Style.touch <= page.result.width() <= 208
             assert (
                 page.refresh_button.accessibleName()
                 == page.refresh_button.toolTip()

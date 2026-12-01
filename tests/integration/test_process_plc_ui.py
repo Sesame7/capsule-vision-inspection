@@ -293,13 +293,15 @@ def test_preview_geometry_language_and_explicit_extension_remain_isolated(
         qapp.processEvents()
         values = card.values()
         assert startup.editor is not None
-        action_size = card.view_plc.size()
         for language in ("zh", "en", "de", "hi", "pt-PT", "uk", "bn", "si", "ti"):
             window.set_language(language)
             for theme in ("dark", "light"):
                 window.set_theme(theme)
                 qapp.processEvents()
-                assert card.view_plc.size() == action_size
+                assert (
+                    card.view_plc.fontMetrics().horizontalAdvance(card.view_plc.text())
+                    <= card.view_plc.contentsRect().width()
+                )
                 assert card.view_plc.text() == text("process_view_plc", language)
                 geometry = (
                     card.geometry(),

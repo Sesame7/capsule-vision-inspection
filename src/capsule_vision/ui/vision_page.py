@@ -8,7 +8,16 @@ from time import monotonic
 from typing import Literal, cast
 
 import numpy as np
-from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import (
+    QRect,
+    QRectF,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import (
     QColor,
     QPainter,
@@ -32,6 +41,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -65,9 +75,10 @@ from capsule_vision.inspection.production import ChannelROI
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import LTR, file_dialog_options, message_box, technical_run
 from .editing import EditingCoordinator, PendingRoiInput
 from .future_delivery import FutureDelivery
-from .image_tools import ImageToolbar, image_icon
+from .image_tools import ImageToolbar, image_icon, navigation_image_icon
 from .permissions import failure_key, permits
 from .production_presentation import Indicator
 from .roi_canvas import RoiCanvas
@@ -152,6 +163,7 @@ class _SourceCard(QPushButton):
         fields.setContentsMargins(0, 0, 0, 0)
         fields.setSpacing(Style.small)
         self.folder = QLineEdit()
+        self.folder.setLayoutDirection(LTR)
         self.folder.setMinimumHeight(Style.touch)
         self.folder.setMinimumWidth(0)
         self.folder.setObjectName("visionSourceValue")
@@ -183,12 +195,20 @@ class _SourceCard(QPushButton):
             else colors.primary
         )
         heading_top, heading_height = 6, 28
+
+        def visual(x: int, y: int, w: int, h: int) -> QRect:
+            return QStyle.visualRect(
+                self.layoutDirection(), self.rect(), QRect(x, y, w, h)
+            )
+
         camera_icon(color).paint(
             painter,
-            14,
-            heading_top + (heading_height - Style.icon) // 2,
-            Style.icon,
-            Style.icon,
+            visual(
+                14,
+                heading_top + (heading_height - Style.icon) // 2,
+                Style.icon,
+                Style.icon,
+            ),
         )
         metrics = self.fontMetrics()
         summary_width = min(
@@ -198,15 +218,20 @@ class _SourceCard(QPushButton):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(self.status_color))
             painter.drawEllipse(
-                self.width() - 24, heading_top + (heading_height - 8) // 2, 8, 8
+                visual(self.width() - 24, heading_top + (heading_height - 8) // 2, 8, 8)
             )
         painter.setPen(QColor(colors.secondary))
         painter.drawText(
-            self.width() - (34 if self.status_color else 14) - summary_width,
-            heading_top,
-            summary_width,
-            heading_height,
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            visual(
+                self.width() - (34 if self.status_color else 14) - summary_width,
+                heading_top,
+                summary_width,
+                heading_height,
+            ),
+            QStyle.visualAlignment(
+                self.layoutDirection(),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            ),
             metrics.elidedText(
                 self.summary, Qt.TextElideMode.ElideRight, summary_width
             ),
@@ -217,11 +242,11 @@ class _SourceCard(QPushButton):
         painter.setFont(font)
         title_width = max(0, self.width() - 70 - summary_width)
         painter.drawText(
-            44,
-            heading_top,
-            title_width,
-            heading_height,
-            Qt.AlignmentFlag.AlignVCenter,
+            visual(44, heading_top, title_width, heading_height),
+            QStyle.visualAlignment(
+                self.layoutDirection(),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            ),
             metrics.elidedText(self.title, Qt.TextElideMode.ElideRight, title_width),
         )
         painter.end()
@@ -238,6 +263,7 @@ class _SourceCards(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWidgetResizable(True)
         self._body = QWidget()
+        self._body.setLayoutDirection(LTR)
         self.grid = QGridLayout(self._body)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(Style.small)
@@ -420,6 +446,7 @@ class VisionPage(QWidget):
         stepper.setSpacing(0)
         self.fps_decrease, self.fps_increase = QPushButton(), QPushButton()
         self.fps = QLineEdit()
+        self.fps.setLayoutDirection(LTR)
         self.fps.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.fps.setInputMethodHints(Qt.InputMethodHint.ImhDigitsOnly)
         self.fps.setMinimumHeight(Style.touch)
@@ -561,6 +588,7 @@ class VisionPage(QWidget):
         self.canvas = RoiCanvas(self.editable)
         roi.addWidget(self.canvas, 1)
         numeric, actions, saving = QWidget(), QWidget(), QWidget()
+        numeric.setLayoutDirection(LTR)
         geometry = QHBoxLayout(numeric)
         geometry.setContentsMargins(0, 0, 0, 0)
         # Spend label/field gaps on localized actions; keep coordinate fields intact.
@@ -591,6 +619,7 @@ class VisionPage(QWidget):
         bulk.addWidget(self.icon_button("roi_common", "common"))
         bulk.addWidget(self.icon_button("roi_distribute", "distribute"))
         save_row = QHBoxLayout(saving)
+        save_row.addStretch()
         save_row.setContentsMargins(0, 0, 0, 0)
         save_row.setSpacing(Style.small)
         save_row.addWidget(self.status)
@@ -681,7 +710,7 @@ class VisionPage(QWidget):
             return
         configured = CameraId("CAM6") in self.draft.camera_ids
         if configured:
-            dialog = QMessageBox(self)
+            dialog = message_box(self)
             dialog.setWindowTitle(text("vision_remove_cam6", self.language))
             dialog.setText(text("vision_remove_cam6_question", self.language))
             remove = dialog.addButton(
@@ -808,7 +837,9 @@ class VisionPage(QWidget):
             ("save", "save"),
         ):
             self.buttons[key].setIcon(
-                image_icon(tool, "#ffffff" if key == "save" else colors.primary)
+                navigation_image_icon(
+                    self, tool, "#ffffff" if key == "save" else colors.primary
+                )
             )
         self.loop.setIcon(image_icon("loop", colors.primary))
         self.fps_decrease.setIcon(image_icon("minus", colors.primary))
@@ -821,6 +852,8 @@ class VisionPage(QWidget):
 
     def set_language(self, language: Language) -> None:
         self.language = language
+        for card in self.camera_cards.values():
+            card.setLayoutDirection(self.layoutDirection())
         self.refresh_theme()
         self.loop.setToolTip(text("source_loop", language))
         self.fps.setAccessibleName(text("vision_fps", language))
@@ -844,7 +877,10 @@ class VisionPage(QWidget):
             text("cli_sources", language) if self.session.cli_sources else ""
         )
         mode_width = button_width(
-            self.source_modes["folder"], ("source_folder_status",)
+            self.source_modes["folder"],
+            ("source_folder_status",),
+            language,
+            literal="Basler",
         )
         for mode, button in self.source_modes.items():
             key = "vision_folder_mode" if mode == "folder" else "vision_basler_mode"
@@ -875,13 +911,15 @@ class VisionPage(QWidget):
                 button.setText(text(key, language))
         apply = self.buttons["roi_set_rect"]
         set_button_caption(
-            apply, text("roi_apply", language), button_width(apply, ("roi_apply",))
+            apply,
+            text("roi_apply", language),
+            button_width(apply, ("roi_apply",), language),
         )
         primary = self.buttons["save"]
         set_button_caption(
             primary,
             text("save", language),
-            button_width(primary, ("save",), padding=2),
+            button_width(primary, ("save",), language, padding=2),
         )
         for key, line in self.coordinates.items():
             line.setAccessibleName(text("roi_" + key.lower(), language))
@@ -991,6 +1029,7 @@ class VisionPage(QWidget):
             self,
             text("source_folder", self.language),
             self.camera_cards[camera].folder.text(),
+            file_dialog_options(self, directory=True),
         )
         if folder:
             self.source_edited(folder, camera)
@@ -1318,7 +1357,12 @@ class VisionPage(QWidget):
             return
         caption = text("vision_import", self.language)
         path, _ = QFileDialog.getOpenFileName(
-            self, caption, "", f"{caption} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)"
+            self,
+            caption,
+            "",
+            f"{caption} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)",
+            "",
+            file_dialog_options(self),
         )
         if path:
             self.load_image(Path(path))
@@ -1958,7 +2002,7 @@ class VisionPage(QWidget):
     def request_discard(self) -> None:
         if not self._can_discard(self.editable(), self.vision_dirty):
             return
-        dialog = QMessageBox(self)
+        dialog = message_box(self)
         dialog.setWindowTitle(text("vision_discard", self.language))
         dialog.setText(text("vision_discard_question", self.language))
         discard = dialog.addButton(
@@ -2115,10 +2159,11 @@ class VisionPage(QWidget):
                 widget.setVisible(basler_mode)
             state_text = text("source_" + connection.state.name.lower(), self.language)
             count = len(actual) if connection.state is ConnectionState.CONNECTED else 0
-            self.connection_status.setText(f"{count}/{len(self.draft.camera_ids)}")
+            progress = f"{count}/{len(self.draft.camera_ids)}"
+            self.connection_status.setText(progress)
             self.connection_status.setToolTip("")
             self.connection_status.setAccessibleName(
-                state_text + f" · {count}/{len(self.draft.camera_ids)}"
+                state_text + " · " + technical_run(progress, self.language)
             )
             source_saved = self.sources is not None and not self.sources.dirty
             self.connect_source.setToolTip(
@@ -2478,7 +2523,7 @@ class VisionPage(QWidget):
         if not self.vision_dirty or (not engineer and not closing):
             leave()
             return
-        dialog = QMessageBox(self)
+        dialog = message_box(self)
         dialog.setWindowTitle(text("roi_workspace", self.language))
         dialog.setText(text("unsaved", self.language))
         save = dialog.addButton(

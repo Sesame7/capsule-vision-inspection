@@ -933,6 +933,7 @@ def test_auto_slow_pass_no_overlap_or_tick_backlog_and_snapshot(
             assert (
                 len(requests) == 1
             )  # Reflow never restarts or duplicates the active read.
+        localized_auto_size = page.watch_auto.size()
         page.host.setText("192.0.2.99")
         page.destination[1].setValue(33)
         for _ in range(10):
@@ -963,7 +964,7 @@ def test_auto_slow_pass_no_overlap_or_tick_backlog_and_snapshot(
     page.refresh_timer.timeout.emit()
     QApplication.processEvents()
     assert len(requests) == 4 and not page.auto_refresh
-    assert page.watch_auto.size() == auto_size
+    assert page.watch_auto.size() == localized_auto_size
     assert page.host.isEnabled() and page.write_button.isEnabled()
 
 

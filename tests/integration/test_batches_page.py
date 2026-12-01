@@ -367,6 +367,7 @@ def test_all_runs_expand_without_changing_batch_selection(
             until(lambda: many.childCount() == count)
             assert page.selected_batch == (other.uuid, other.label)
             assert many.isExpanded() and not other_item.isExpanded()
+            assert [page.table.columnWidth(i) for i in range(8)] == widths
             assert [
                 child(many, i).data(0, Qt.ItemDataRole.UserRole + 1)
                 for i in range(count)
@@ -377,7 +378,16 @@ def test_all_runs_expand_without_changing_batch_selection(
                 page.set_language(lang)
                 qapp.processEvents()
                 assert many.childCount() == count
-                assert [page.table.columnWidth(i) for i in range(8)] == widths
+                headings = [page.table.header().sectionSizeHint(i) for i in range(8)]
+                if sum(headings) <= page.table.viewport().width():
+                    assert all(
+                        page.table.columnWidth(i) >= hint
+                        for i, hint in enumerate(headings)
+                    )
+                assert (
+                    sum(page.table.columnWidth(i) for i in range(8))
+                    == page.table.viewport().width()
+                )
                 assert page.table.horizontalScrollBar().maximum() == 0
             if count >= 50:
                 assert page.table.verticalScrollBar().maximum() > 0
@@ -441,7 +451,6 @@ def test_legacy_run_counts_unavailable_without_moving_columns(
         until(lambda: page.detail is not None)
         parent(page).setExpanded(True)
         until(lambda: parent(page).childCount() == 1)
-        widths = [page.table.columnWidth(c) for c in range(8)]
         for language in ("zh", "en", "de", "it"):
             page.set_language(language)
             qapp.processEvents()
@@ -449,7 +458,10 @@ def test_legacy_run_counts_unavailable_without_moving_columns(
             assert [row.text(c) for c in range(4, 8)] == ["—"] * 4
             assert text("run_statistics_unavailable", language) in row.toolTip(4)
             assert row.data(4, Qt.ItemDataRole.AccessibleTextRole) == row.toolTip(4)
-            assert [page.table.columnWidth(c) for c in range(8)] == widths
+            assert (
+                sum(page.table.columnWidth(c) for c in range(8))
+                == page.table.viewport().width()
+            )
         assert page.detail and page.detail.batch.totals.batches_completed == 1
     finally:
         page.dispose()

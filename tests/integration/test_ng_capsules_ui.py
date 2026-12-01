@@ -14,7 +14,7 @@ from threading import Event, get_ident
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QDate, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtCore import QDate, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
@@ -464,7 +464,13 @@ def test_portable_tabs_center_captions_and_preserve_localized_names(
             )
             for index in range(4):
                 rect = bar.tabRect(index)
-                assert rect.size() == QSize(132, 44)
+                assert rect.height() >= Style.touch
+                assert (
+                    rect.width()
+                    >= bar.fontMetrics().horizontalAdvance(bar.tabText(index))
+                    + bar.iconSize().width()
+                )
+                assert bar.rect().contains(rect)
                 # Measure the visible strokes inside the tab face, excluding its gutter and border.
                 image = bar.grab(rect.adjusted(0, 0, -4, 0)).toImage()
                 inset = round(7 * image.devicePixelRatio())

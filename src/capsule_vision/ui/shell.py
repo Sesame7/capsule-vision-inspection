@@ -1,9 +1,7 @@
 """Shared navigation and compact status presentation, without runtime ownership."""
 
-from math import ceil
-
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal, Slot
-from PySide6.QtGui import QFontMetricsF, QPaintEvent, QResizeEvent
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal, Slot
+from PySide6.QtGui import QPaintEvent, QPalette, QResizeEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -33,14 +31,6 @@ PAGE_CAPTIONS = {
     "page_vision": "nav_cameras",
 }
 PAGES = tuple(PAGE_CAPTIONS)
-# Fixed caption budgets leave the remaining width for the gap before the utilities.
-_PAGE_WIDTHS = {
-    "page_production": 110,
-    "page_recipe": 124,
-    "page_communication": 142,
-    "page_history": 128,
-    "page_vision": 128,
-}
 
 
 class ElidedLabel(QLabel):
@@ -82,12 +72,26 @@ class LanguageSelector(QComboBox):
 
     def _size_caption(self) -> None:
         self.ensurePolished()
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        field = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox,
+            option,
+            QStyle.SubControl.SC_ComboBoxEditField,
+            self,
+        )
+        caption = language_identity.LANGUAGE_LABELS.get(
+            str(self.currentData()), self.currentText()
+        )
         self.setFixedWidth(
             max(
-                self.fontMetrics().horizontalAdvance(name)
-                for name in language_identity.LANGUAGE_LABELS.values()
+                Style.touch,
+                self.width()
+                - field.width()
+                + self.iconSize().width()
+                + self.fontMetrics().horizontalAdvance(caption)
+                + 10,
             )
-            + 70
         )
 
     def changeEvent(self, event: QEvent) -> None:
@@ -97,6 +101,7 @@ class LanguageSelector(QComboBox):
 
     def present(self, language: language_identity.Language) -> None:
         self.setCurrentIndex(self.findData(language))
+        self._size_caption()
         icon = shell_icon("globe", theme_colors(self).primary)
         for index in range(self.count()):
             self.setItemIcon(index, icon)
@@ -161,45 +166,52 @@ class LanguageSelector(QComboBox):
         )
         painter = QStylePainter(self)
         painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
-        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
-        painter.drawPixmap(
-            self.width() - 24,
-            (self.height() - 16) // 2,
-            shell_icon("chevron", theme_colors(self).primary).pixmap(16, 16),
+        arrow = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox,
+            option,
+            QStyle.SubControl.SC_ComboBoxArrow,
+            self,
         )
+        field = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox,
+            option,
+            QStyle.SubControl.SC_ComboBoxEditField,
+            self,
+        )
+        globe = QRect(QPoint(field.left() + 2, 0), option.iconSize)
+        globe.moveCenter(QPoint(globe.center().x(), field.center().y()))
+        option.currentIcon.paint(
+            painter, QStyle.visualRect(option.direction, field, globe)
+        )
+        rect = field.adjusted(option.iconSize.width() + 4, 0, -2, 0)
+        painter.drawItemText(
+            QStyle.visualRect(option.direction, field, rect),
+            Qt.AlignmentFlag.AlignCenter,
+            option.palette,
+            self.isEnabled(),
+            option.currentText,
+            QPalette.ColorRole.ButtonText,
+        )
+        chevron = QRect(0, 0, 16, 16)
+        chevron.moveCenter(arrow.center())
+        shell_icon("chevron", theme_colors(self).primary).paint(painter, chevron)
         painter.end()
 
 
 class _NavigationButton(QPushButton):
-    """One native page action with a language-independent slot and elided paint."""
+    """Native current-caption size with an elided face when space is tight."""
 
-    def __init__(self, page: str) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self._caption_key = PAGE_CAPTIONS[page]
-        self._font_key = ""
-        self._hint = QSize(_PAGE_WIDTHS.get(page, 116), Style.touch)
+        self.setMinimumHeight(Style.touch)
         self.setCheckable(True)
         self.setProperty("iconAlignment", "center")
         self.setIconSize(QSize(20, 20))
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
 
-    def sizeHint(self) -> QSize:
-        font_key = self.font().key()
-        if self._font_key != font_key:
-            metrics = QFontMetricsF(self.font())
-            captions = (
-                text(self._caption_key, lang) for lang in language_identity.LANGUAGES
-            )
-            line_height = max(
-                metrics.boundingRect(label).height() for label in captions
-            )
-            self._hint.setHeight(max(Style.touch, ceil(line_height) + 12))
-            self._font_key = font_key
-        return self._hint
-
     def minimumSizeHint(self) -> QSize:
         # Allow elision below the workstation widths without raising the shell minimum.
-        return QSize(80, self.sizeHint().height())
+        return QSize(Style.touch, max(Style.touch, self.sizeHint().height()))
 
     def paintEvent(self, event: QPaintEvent) -> None:
         option = QStyleOptionButton()
@@ -234,15 +246,14 @@ class NavigationBar(QFrame):
         self._pages = QButtonGroup(self)
         self._pages.idClicked.connect(self._select_page)
         self.buttons: list[_NavigationButton] = []
-        for index, page in enumerate(PAGES):
-            button = _NavigationButton(page)
+        for index in range(len(PAGES)):
+            button = _NavigationButton()
             self._pages.addButton(button, index)
             row.addWidget(button)
             self.buttons.append(button)
         row.addStretch()
         self.user = QPushButton()
         self.user.setObjectName("current_user")
-        self.user.setFixedWidth(192)
         self.user.setMinimumHeight(Style.touch)
         self.user.setIconSize(QSize(20, 20))
         row.addWidget(self.user)
@@ -313,6 +324,14 @@ class NavigationBar(QFrame):
         else:
             caption = username
             full = f"{caption} · {detail}" if detail else caption
+        self.user.setFixedWidth(
+            min(
+                192,
+                max(
+                    Style.touch, self.user.fontMetrics().horizontalAdvance(caption) + 64
+                ),
+            )
+        )
         self.user.setText(
             self.user.fontMetrics().elidedText(
                 caption, Qt.TextElideMode.ElideRight, self.user.width() - 64
@@ -380,6 +399,7 @@ class StatusBar(QFrame):
         metrics = self.plc.fontMetrics()
         # Reserve the full supported HR address and 16-bit commit value using
         # the widest actual digit, independently of the retained observation.
+        self.plc.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.plc.setFixedWidth(
             max(metrics.horizontalAdvance("W"), metrics.horizontalAdvance("HR "))
             + 10 * max(metrics.horizontalAdvance(str(digit)) for digit in range(10))

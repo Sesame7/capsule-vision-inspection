@@ -1,6 +1,7 @@
 """Offscreen shell tests, actual application commands and controlled session Futures."""
 
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 from threading import Event, Thread, get_ident
 from unittest.mock import Mock, patch
@@ -8,7 +9,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Slot
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -2406,12 +2407,12 @@ def test_multilingual_player_captions_fit_without_moving_camera_layout(
     QApplication.processEvents()
     before = window.bridge.application.snapshot()
     buttons = tuple(window.buttons[key] for key in ("operation", "pause", "stop"))
-    slots = tuple(button.geometry() for button in buttons)
     cameras = tuple(card.geometry() for card in window.cards)
     monkeypatch.setattr(
         type(window.bridge), "controls_enabled", property(lambda _: True)
     )
     for language in VISUAL_LANGUAGES:
+        slots: tuple[QRect, ...] | None = None
         for paused in (False, True):
             actions = {
                 "operation": "replay_continue" if paused else "start",
@@ -2447,13 +2448,23 @@ def test_multilingual_player_captions_fit_without_moving_camera_layout(
                 "replay_step" if paused else "replay_pause",
                 "production_stop",
             )
-            assert tuple(button.geometry() for button in buttons) == slots
+            current = tuple(button.geometry() for button in buttons)
+            assert all(a.right() < b.left() for a, b in pairwise(current))
+            if slots is not None:
+                assert current == slots
+            slots = current
             assert window.size().toTuple() == size, (
                 language,
                 window.size().toTuple(),
                 window.minimumSizeHint().toTuple(),
             )
-            assert tuple(card.geometry() for card in window.cards) == cameras, language
+            assert [card.geometry().x() for card in window.cards] == [
+                rect.x() for rect in cameras
+            ], language
+            assert all(
+                card.width() == rect.width()
+                for card, rect in zip(window.cards, cameras, strict=True)
+            )
             for button, key in zip(buttons, keys, strict=True):
                 assert isinstance(button, PlayerButton)
                 full = text(key, language)

@@ -212,8 +212,8 @@ Zero does not disable reporting: the independent Enable/Disable action retains
 that meaning. At W49/W149, per-cycle mode still commits its attempted-report
 sequence and does not track W48/W148; single- and four-cycle modes retain the PLC counter
 association below. The header places its icon, title and actual lifecycle state
-on the left, the selector in flexible space, and its independent Enable/Disable
-action on the right. Mode edits
+at the leading edge, the selector in flexible space, and its independent Enable/Disable
+action at the trailing edge. Mode edits
 remain drafts until Save; Discard restores the saved selection. A new normal
 installation selects four_cycle, FINS/TCP and W49, with reporting disabled.
 Engineer/Administrator explicitly saves the next-Start selection. Loading reporting
@@ -559,7 +559,7 @@ Connections groups **Reporting**, **Web**, **Status** and **Diagnostics**.
 All four headers align their project-native icons and titles within each card.
 Diagnostics uses a magnifying glass for manual register operations. Reporting,
 Web and Status place observed state beside their titles and align power actions
-at the right. These three title slots share a width measured
+at the trailing edge. These three title slots share a width measured
 from the current localized captions and actual Qt fonts, not all languages.
 The budget is recalculated on caption/font changes, never on ordinary service
 observations. Stacked cards align their indicators; side-by-side cards keep the
@@ -664,12 +664,11 @@ determines whether both cards fit. Vertical overflow remains scrollable.
 Reporting, Web and Status headers use a small filled dot with concise
 state text: neutral when off, green when confirmed running/online, amber while
 waiting/stale/unavailable and red for a confirmed service failure. Reserved
-caption widths are measured from the three services' concise states across
-supported languages to keep the power actions stable during status, theme and
-language changes. When Web shows both a running URL and a secondary action,
+caption widths are measured from the three services’ concise states in the active
+language. Status updates retain the power action’s position. When Web shows both a running URL and a secondary action,
 its state caption uses its natural width. Each dot follows its shared title slot
 with a consistent gap. Shared action budgets align stacked headers; side-by-side
-cards remain locally right-aligned. Service
+cards align actions to their own trailing edge. Service
 power buttons are neutral and equally sized; their existing activation semantics
 remain distinct. Active PLC alarms do not turn an online monitor into a failed
 service. Retained reporting commits appear in the global strip, not as card counters.
@@ -705,7 +704,7 @@ persists disabled, so the next process launch stays off.
 
 The effective running URL is a browser action between the Web title/state group
 and the header actions. The secondary action, when applicable, sits immediately
-left of Power. The IPv4 and Port fields sit directly below the header in every
+before Power in reading order. The IPv4 and Port fields sit directly below the header in every
 state. Unavailable URLs are hidden. Elided URLs retain their full value in the
 tooltip and accessible description. Service state and operation failure remain
 visible. The status has no runtime tooltip. Saved
@@ -724,7 +723,7 @@ and survive an independent settings Save. A failed restoration stays FAILED.
 Close waits asynchronously for actual Web and diagnostic termination; it does not
 abandon blocked work or claim socket release on timeout. Web errors never fault
 Production. Reporting places actual lifecycle beside its title and keeps its
-power-style Enable/Disable toggle on the right.
+power-style Enable/Disable toggle at the trailing edge.
 This toggle edits the existing draft only: Save/Discard and next-Start semantics
 apply, and active-session editing remains locked. It never starts/stops a reporting
 worker or adopts Web's immediate runtime power semantics. Routine counters and
