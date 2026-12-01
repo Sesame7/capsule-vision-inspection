@@ -37,6 +37,7 @@ from capsule_vision.ui.production_presentation import Indicator
 from capsule_vision.web.runtime import WebState
 
 PRIORITY_UI_LANGUAGES = (
+    "lzh",
     "zh-TW",
     "ja",
     "ko",
@@ -1233,6 +1234,7 @@ EXPECTED_LANGUAGE_NAMES: dict[Language, str] = {
     "ka": "ქართული",
     "hy": "Հայերեն",
     "ti": "ትግርኛ",
+    "lzh": "文言",
 }
 
 # Current coverage rules, independent of language insertion order. These specific
@@ -1461,7 +1463,13 @@ def test_language_identities_and_current_catalog_coverage() -> None:
         <= EXTRA_STRINGS.keys()
     )
     assert OPTIONAL_NATIVE_KEYS_BY_LANGUAGE.keys() <= EXTRA_STRINGS.keys()
-    exceptions = {"zh": "中文", "zh-TW": "繁中", "sr-Latn": "SR", "az-Latn": "AZ"}
+    exceptions = {
+        "zh": "中文",
+        "zh-TW": "繁中",
+        "lzh": "文言",
+        "sr-Latn": "SR",
+        "az-Latn": "AZ",
+    }
     for language in LANGUAGES:
         assert LANGUAGE_LABELS[language] == exceptions.get(language, language.upper())
         assert text("page_vision", language) == text("nav_cameras", language)
@@ -1541,6 +1549,7 @@ def test_display_order_is_separate_from_saved_language_identities() -> None:
         "zh",
         "zh-TW",
         "en",
+        "lzh",
         "af",
         "az-Latn",
         "id",
@@ -1640,6 +1649,7 @@ def test_localized_operational_text_preserves_codes_and_distinctions() -> None:
             assert len({text(key, language) for key in keys}) == len(keys), language
     preview_presence: tuple[tuple[Language, str], ...] = (
         ("zh-TW", "不執行占位判定"),
+        ("lzh", "不驗其有無"),
         ("de", "ohne Anwesenheitserkennung"),
         ("hi", "उपस्थिति नहीं जाँचता"),
     )
@@ -1655,6 +1665,18 @@ def test_language_preferences_round_trip(tmp_path: Path) -> None:
         loaded = read_preferences(path)
         assert loaded.preferences == expected, language
         assert not loaded.invalid_language, language
+
+
+def test_literary_chinese_preserves_critical_operational_distinctions() -> None:
+    assert "非硬體急停" in text("software_stop", "lzh")
+    assert "不可據此即判產品 NG" in text("technical_note", "lzh")
+    assert "ACK 不足證膠囊已由機件剔除" in text("plc_next_start", "lzh")
+    assert "非讀回之證" in text("comm_local_write", "lzh")
+    unknown = text("comm_write_unknown", "lzh")
+    assert "未自動重試" in unknown and "另行讀取" in unknown
+    assert "非曝光時刻" in text("history_clock", "lzh")
+    assert text("identity_done", "lzh") == "已更新"
+    assert "正忙" in text("identity_busy", "lzh")
 
 
 def test_vietnamese_ack_does_not_confirm_physical_product_rejection() -> None:
@@ -1817,7 +1839,7 @@ def test_catalog_essential_coverage_and_format_fields() -> None:
     }
     assert tuple(LANGUAGE_NAMES) == LANGUAGES
     assert set(EXTRA_STRINGS) == set(LANGUAGES) - {"zh", "en"}
-    assert len(set(LANGUAGES)) == len(LANGUAGES) == 64
+    assert len(set(LANGUAGES)) == len(LANGUAGES) == 65
     assert LANGUAGE_NAMES["zh-TW"] == "繁體中文"
     assert len(set(LANGUAGE_NAMES.values())) == len(LANGUAGES)
     formatter = Formatter()
@@ -2260,8 +2282,8 @@ with patch('threading.Thread.start', side_effect=AssertionError('import-time thr
         assert 'capsule_vision.localization.catalog' not in sys.modules
         from capsule_vision.localization import catalog, translations
 assert not any(n.startswith(('PySide6', 'capsule_vision.ui', 'capsule_vision.configuration')) for n in sys.modules)
-assert len(languages.LANGUAGES) == 64 and 'comm_transport_error' in catalog.STRINGS
-assert len(translations.EXTRA_STRINGS) == 62
+assert len(languages.LANGUAGES) == 65 and 'comm_transport_error' in catalog.STRINGS
+assert len(translations.EXTRA_STRINGS) == 63
 """
     subprocess.run(
         [sys.executable, "-c", script], check=True, capture_output=True, text=True

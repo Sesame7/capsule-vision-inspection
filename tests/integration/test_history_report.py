@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QDate, QEvent, Qt
-from PySide6.QtTest import QSignalSpy
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QFileDialog
 from tests.support.application import WAIT
 from tests.support.business import mixed_result
@@ -350,7 +350,7 @@ def test_batch_pdf_requires_current_query_and_keeps_admitted_batch(
         delivery.detach()
 
 
-@pytest.mark.parametrize("language", ["zh", "en", "zh-TW", "de"])
+@pytest.mark.parametrize("language", ["zh", "en", "zh-TW", "de", "lzh"])
 def test_direct_pdf_freezes_selected_ng_batch_and_language(
     qapp: QApplication, tmp_path: Path, language: Language
 ) -> None:
@@ -425,8 +425,15 @@ def test_direct_pdf_freezes_selected_ng_batch_and_language(
         assert not action.isEnabled()
         assert text("customer_defects", language) in action.accessibleName()
         assert action.accessibleDescription() == text("unavailable", language)
-        ng.table.selectRow(0)
+        item = ng.table.item(0, 0)
+        assert item is not None
+        QTest.mouseClick(
+            ng.table.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=ng.table.visualItemRect(item).center(),
+        )
         until(action.isEnabled)
+        assert ng.selected_capsule and ng.selected_capsule.key.run == "visible-run"
         action.click()
         chooser = action.chooser
         lang = "zh" if language == "zh" else "en"

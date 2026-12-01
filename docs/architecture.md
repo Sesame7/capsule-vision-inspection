@@ -1699,7 +1699,7 @@ and the tooltip identifies the destination.
 The user menu sizes to the account name up to 192 logical pixels. Longer
 usernames elide. The tooltip and accessible name retain the full username and role. Short dropdown
 lists show all choices when space permits. Longer lists scroll and retain
-keyboard selection; the language selector keeps its native 64-language popup.
+keyboard selection; the language selector keeps its native 65-language popup.
 Pointer activation preserves focus and checked or selected state without
 leaving a keyboard focus outline. Keyboard navigation uses Qt's visible focus
 cue, independently of selection.

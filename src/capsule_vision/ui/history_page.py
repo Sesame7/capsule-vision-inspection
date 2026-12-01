@@ -804,7 +804,8 @@ class HistoryPage(QWidget):
                     )
                 self.cycles.setItem(row, column, item)
         if self._data.records:
-            self.cycles.selectRow(max(0, min(selected, len(self._data.records) - 1)))
+            row = max(0, min(selected, len(self._data.records) - 1))
+            self.cycles.setCurrentCell(row, 0)
         self.cycles.blockSignals(False)
         self._selected()
         self._size_content()

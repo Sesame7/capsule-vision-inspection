@@ -268,7 +268,7 @@ def set_window_language(window: QWidget, language: language_identity.Language) -
     previous_direction = window.layoutDirection()
     previous_face = bool(window.property("literaryChinese"))
     set_window_direction(window, language)
-    literary = str(language) == "lzh"
+    literary = language == "lzh"
     window.setProperty("literaryChinese", literary)
     if previous_direction != window.layoutDirection() or previous_face != literary:
         theme: Theme = "light" if window.property("theme") == "light" else "dark"
@@ -328,10 +328,12 @@ def stylesheet(
 ) -> str:
     c = LIGHT if theme == "light" else DARK
     icons = (Path(__file__).parent / "icons").as_posix()
-    # Repolishing can replace a child's inherited family with the platform default.
-    # Keep the shell font stack when measuring and painting navigation in either theme.
+    # The RTL widget file chooser has its own window palette on Windows.
+    file_views = ", QFileDialog QAbstractItemView" if rtl else ""
     leading = "right" if rtl else "left"
     trailing = "left" if rtl else "right"
+    # Repolishing can replace a child's inherited family with the platform default.
+    # Keep the shell font stack when measuring and painting navigation in either theme.
     families = (
         ("PMingLiU", "MingLiU", "SimSun", "serif") if literary else Style.font_families
     )
@@ -440,7 +442,7 @@ def stylesheet(
     QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:off, QAbstractSpinBox#recipeLength::down-arrow:disabled, QAbstractSpinBox#recipeLength::down-arrow:off {{ image: url("{icons}/{theme}-down-disabled.svg"); }}
     QScrollArea, QWidget#commBody, QWidget#sourceMappings, QWidget#recipeSummary {{ background: {c.background}; border: none; }}
     QTableWidget, QTreeWidget#batchRecords, QPlainTextEdit {{ background: {c.surface}; alternate-background-color: {c.raised}; border: 1px solid {c.border}; gridline-color: {c.border}; }}
-    QTableWidget#accounts, QListWidget#reportBatches {{ background: {c.surface}; alternate-background-color: {c.raised}; border: 1px solid {c.border}; }}
+    QTableWidget#accounts, QListWidget#reportBatches{file_views} {{ background: {c.surface}; alternate-background-color: {c.raised}; border: 1px solid {c.border}; }}
     QTreeWidget#batchRecords::item {{ min-height: 36px; }}
     QTableWidget#accounts::item, QListWidget#reportBatches::item {{ min-height: 32px; }}
     QTableWidget#accounts::item:selected, QListWidget#reportBatches::item:selected {{ background: {c.selected}; color: {c.primary}; }}

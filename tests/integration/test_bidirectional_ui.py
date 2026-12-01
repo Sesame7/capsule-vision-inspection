@@ -1,11 +1,13 @@
-"""Drive both window owners with a process-local, unshipped language identity."""
+"""Drive both window owners with released Literary Chinese and a process-local RTL test language."""
 
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from typing import cast
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,14 +19,17 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QStyledItemDelegate,
     QStyleOptionViewItem,
+    QTreeView,
 )
 from tests.support.ng_capsules import sample
 from tests.support.qt import close_window, delete_widget, until
 from tests.support.startup import authenticated_startup, saved_data
+from tests.unit.test_alarm_report import event, offer
 
 from capsule_vision.application.history_review import open_history_review
 from capsule_vision.application.identity_models import Account, Role
 from capsule_vision.localization import languages
+from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 from capsule_vision.localization.translations import EXTRA_STRINGS
 from capsule_vision.ui.bootstrap import create_window
@@ -32,19 +37,19 @@ from capsule_vision.ui.direction import LTR, RTL, file_dialog_options, technical
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_review_window import HistoryReviewWindow
 from capsule_vision.ui.identity_controls import DisableDialog
+from capsule_vision.ui.style import theme_colors
 
 
 def test_released_languages_and_reserved_directions() -> None:
-    assert len(languages.LANGUAGES) == 64
-    assert all(
-        languages.layout_direction(code) == "ltr" for code in languages.LANGUAGES
-    )
-    for code in ("ar", "lzh"):
-        assert (
-            not languages.is_language(code)
-            and languages.layout_direction(code) == "rtl"
-        )
-        assert code not in languages.LANGUAGE_DISPLAY_ORDER
+    assert len(languages.LANGUAGES) == 65
+    assert {
+        code
+        for code in languages.LANGUAGES
+        if languages.layout_direction(code) == "rtl"
+    } == {"lzh"}
+    assert languages.is_language("lzh") and not languages.is_language("ar")
+    assert languages.layout_direction("ar") == "rtl"
+    assert "ar" not in languages.LANGUAGE_DISPLAY_ORDER
 
 
 @pytest.mark.parametrize("code", ["ar", "lzh"])
@@ -52,15 +57,16 @@ def test_window_direction_and_technical_edit_round_trip(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str
 ) -> None:
     language = cast(Language, code)
-    monkeypatch.setattr(languages, "LANGUAGES", (*languages.LANGUAGES, language))
-    monkeypatch.setattr(
-        languages,
-        "LANGUAGE_DISPLAY_ORDER",
-        (*languages.LANGUAGE_DISPLAY_ORDER, language),
-    )
-    monkeypatch.setitem(languages.LANGUAGE_NAMES, language, code)
-    monkeypatch.setitem(languages.LANGUAGE_LABELS, code, code)
-    monkeypatch.setitem(EXTRA_STRINGS, language, {})
+    if code == "ar":
+        monkeypatch.setattr(languages, "LANGUAGES", (*languages.LANGUAGES, language))
+        monkeypatch.setattr(
+            languages,
+            "LANGUAGE_DISPLAY_ORDER",
+            (*languages.LANGUAGE_DISPLAY_ORDER, language),
+        )
+        monkeypatch.setitem(languages.LANGUAGE_NAMES, language, code)
+        monkeypatch.setitem(languages.LANGUAGE_LABELS, code, code)
+        monkeypatch.setitem(EXTRA_STRINGS, language, {})
     data = saved_data(tmp_path / "normal")
     startup = authenticated_startup(data)
     delivery = FutureDelivery()
@@ -111,7 +117,12 @@ def test_window_direction_and_technical_edit_round_trip(
                 assert edit.text() == raw
                 assert technical_run(raw, language) == "\u2066" + raw + "\u2069"
 
-                viewer.set_language(language)
+                saved = data.preferences.read_bytes()
+                viewer.language_selector.activated.emit(
+                    viewer.language_selector.findData(language)
+                )
+                assert viewer.language_selector.currentData() == language
+                assert data.preferences.read_bytes() == saved
                 tabs = viewer.tabs.tabBar()
                 tabs.setFocus()
                 QTest.keyClick(tabs, Qt.Key.Key_Left)
@@ -140,9 +151,16 @@ def test_window_direction_and_technical_edit_round_trip(
                 picker = QFileDialog(viewer)
                 picker.setOptions(file_dialog_options(viewer))
                 assert picker.testOption(QFileDialog.Option.DontUseNativeDialog)
+                picker.setViewMode(QFileDialog.ViewMode.Detail)
                 picker.open()
                 qapp.processEvents()
                 assert picker.layoutDirection() == RTL
+                files = picker.findChild(QTreeView, "treeView")
+                assert files is not None and files.isVisible()
+                palette = files.viewport().palette()
+                colors = theme_colors(viewer)
+                assert palette.color(QPalette.ColorRole.Base).name() == colors.surface
+                assert palette.color(QPalette.ColorRole.Text).name() == colors.primary
                 picker.reject()
                 viewer.language_selector.showPopup()
                 popup = viewer.language_selector.view().window()
@@ -202,6 +220,53 @@ def test_window_direction_and_technical_edit_round_trip(
             finally:
                 viewer.close()
                 delete_widget(viewer)
+    finally:
+        close_window(main)
+        delivery.detach()
+
+
+def test_literary_chinese_records_select_and_restore_logical_rows(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    data = saved_data(tmp_path)
+    evidence = sample(data.history.parent)
+    startup = authenticated_startup(data, select_basler_batch=False)
+    delivery = FutureDelivery()
+    main = create_window(startup, delivery)
+    try:
+        history = startup.application.history
+        assert history is not None
+        alarm = replace(
+            event(),
+            observed=evidence.observed,
+            detail="First observation after a communication gap",
+        )
+        offer(history, [alarm])
+        main.set_language("lzh")
+        main.show()
+        main.navigate(3)
+        for page in (main.audit_page, main.alarm_page):
+            main.history_tabs.setCurrentWidget(page)
+            until(lambda page=page: bool(page.rows))
+            assert page.table.currentRow() == 0
+            assert len(page.table.selectedItems()) == page.table.columnCount()
+        assert main.alarm_page.details.isVisible()
+        assert main.alarm_page.details.toPlainText() == text("records_after_gap", "lzh")
+
+        main.history_tabs.setCurrentWidget(main.history)
+        cycles = main.history.cycles
+        until(lambda: cycles.rowCount() > 1 and not main.history.busy)
+        assert cycles.currentRow() == 0 and cycles.selectedItems()
+        cycles.setCurrentCell(1, 0)
+        selected = cycles.item(1, 1)
+        assert selected is not None
+        cycle_id = selected.text()
+        for language in ("en", "lzh"):
+            main.set_language(language)
+            assert cycles.currentRow() == 1
+            selected = cycles.item(1, 1)
+            assert selected is not None and selected.text() == cycle_id
+            assert len(cycles.selectedItems()) == cycles.columnCount()
     finally:
         close_window(main)
         delivery.detach()

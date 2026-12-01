@@ -68,6 +68,7 @@ type Language = Literal[
     "ka",
     "hy",
     "ti",
+    "lzh",
 ]
 
 LANGUAGES: tuple[Language, ...] = (
@@ -135,6 +136,7 @@ LANGUAGES: tuple[Language, ...] = (
     "ka",
     "hy",
     "ti",
+    "lzh",
 )
 
 
@@ -218,6 +220,7 @@ LANGUAGE_NAMES: dict[Language, str] = {
     "ka": "ქართული",
     "hy": "Հայերեն",
     "ti": "ትግርኛ",
+    "lzh": "文言",
 }
 
 
@@ -232,7 +235,7 @@ def _native_name_order(language: Language) -> str:
 # Presentation order only: pinned choices, Latin native names, then Greek,
 # Cyrillic, Armenian, Georgian, Japanese, Korean, Thai, Devanagari, Bengali, Tamil, Telugu,
 # Sinhala, Ethiopic and Khmer script groups.
-_PINNED: tuple[Language, ...] = ("zh", "zh-TW", "en")
+_PINNED: tuple[Language, ...] = ("zh", "zh-TW", "en", "lzh")
 _SCRIPT_GROUPS: tuple[tuple[Language, ...], ...] = (
     ("el",),
     ("bg", "ru", "uk", "kk", "mn", "tg", "ky"),
@@ -333,4 +336,5 @@ LANGUAGE_LABELS = {
     "ka": "KA",
     "hy": "HY",
     "ti": "TI",
+    "lzh": "文言",
 }

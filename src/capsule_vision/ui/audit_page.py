@@ -262,7 +262,7 @@ class AuditPage(HistoryEventTable):
                         f"<span style='white-space: pre-wrap'>{escape(target)}</span>"
                     )
         if self.rows and self.table.currentRow() < 0:
-            self.table.selectRow(0)
+            self.table.setCurrentCell(0, 0)
         self._details()
 
     def _details(self) -> None:

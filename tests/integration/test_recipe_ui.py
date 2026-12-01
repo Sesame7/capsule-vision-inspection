@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QGroupBox,
     QLabel,
     QLineEdit,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QToolTip,
+    QWidget,
 )
 from tests.support.qt import VISUAL_LANGUAGES, assert_full_caption, until
 from tests.support.recipe_ui import (
@@ -85,10 +87,15 @@ def test_recipe_icons_follow_theme_and_tuning_disclosure(
         assert pixmap.toImage() != before.pixmap(QSize(24, 24), dpr).toImage()
 
 
+@pytest.mark.parametrize("language", ("zh", "lzh"))
 def test_archive_draft_save_discard_browse_and_runtime_locks(
-    configured_screen: Screen, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    configured_screen: Screen,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    language: Language,
 ) -> None:
     window, session, runtimes = configured_screen
+    window.set_language(language)
     page, app = window.recipe_page, window.bridge.application
     assert session.entry is not None
     before = app.snapshot()
@@ -108,7 +115,14 @@ def test_archive_draft_save_discard_browse_and_runtime_locks(
         session.draft.to_recipe()
     directory = str(tmp_path / "archives")
 
-    def choose_directory(*_args: object) -> str:
+    def choose_directory(
+        parent: QWidget, caption: str, _current: str, options: QFileDialog.Option
+    ) -> str:
+        assert parent is page and caption == text("archive_browse", language)
+        assert options & QFileDialog.Option.ShowDirsOnly
+        assert bool(options & QFileDialog.Option.DontUseNativeDialog) == (
+            language == "lzh"
+        )
         return directory
 
     monkeypatch.setattr(
@@ -157,6 +171,7 @@ def test_archive_draft_save_discard_browse_and_runtime_locks(
     assert not any(check.isEnabled() for check in page.archive_checks.values())
     assert not page.buttons["archive_browse"].isEnabled()
     assert not page.buttons["archive_open"].isEnabled()
+    until(lambda: bool(runtimes))
     runtimes[0].ready.set_result(None)
     until(lambda: app.snapshot().state is ApplicationState.RUNNING)
     app.stop().result(3)
@@ -256,7 +271,9 @@ def test_recipe_choice_buttons_keyboard_persistence_and_separate_disclosure(
     assert all(b.isChecked() for b in page.archive_checks.values())
 
 
-@pytest.mark.parametrize("language,theme", [("zh", "light"), ("en", "dark")])
+@pytest.mark.parametrize(
+    "language,theme", [("zh", "light"), ("en", "dark"), ("lzh", "dark")]
+)
 def test_archive_row_label_hit_targets_and_locks(
     configured_screen: Screen, language: Language, theme: Theme
 ) -> None:
@@ -315,6 +332,7 @@ def test_archive_row_label_hit_targets_and_locks(
         )
         assert not check.isChecked()
     assert not session.dirty
+    until(lambda: bool(runtimes))
     runtimes[0].ready.set_result(None)
     until(lambda: app.snapshot().state is ApplicationState.RUNNING)
     app.stop().result(3)

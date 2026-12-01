@@ -133,9 +133,7 @@ class OptionalDate(QLineEdit):
         self._size_field()
         self.setAccessibleName(label)
         self._present_date(bool(self.property("dateInvalid")))
-        self.calendar.setLocale(
-            QLocale("zh_TW" if str(language) == "lzh" else language)
-        )
+        self.calendar.setLocale(QLocale("zh_TW" if language == "lzh" else language))
         self.calendar.setAccessibleName(label)
         self.calendar.setFirstDayOfWeek(self.calendar.locale().firstDayOfWeek())
         color = theme_colors(self).primary

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from tests.support.application import WAIT
 from tests.support.qt import close_window, ensure_test_fonts, until
 from tests.support.recipe_ui import select_production_recipe
-from tests.support.startup import authenticated_startup, close, saved_data
+from tests.support.startup import authenticated_startup, saved_data
 
 from capsule_vision.application import (
     ApplicationError,
@@ -105,8 +105,9 @@ def test_sparse_source_file_opens_vision_without_implicit_repair(
         delivery.detach()
 
 
+@pytest.mark.parametrize("language", ("zh", "lzh"))
 def test_saved_apply_language_restart_and_no_production_side_effects(
-    qapp: QApplication, tmp_path: Path
+    qapp: QApplication, tmp_path: Path, language: Language
 ) -> None:
     data = saved_data(tmp_path)
     save_recipe(
@@ -135,9 +136,9 @@ def test_saved_apply_language_restart_and_no_production_side_effects(
         )
         assert startup.application.snapshot().candidate is not None
         window.language_selector.activated.emit(
-            window.language_selector.findData("en" if window.language == "zh" else "zh")
+            window.language_selector.findData(language)
         )
-        assert load_preferences(data.preferences).language == "zh"
+        assert load_preferences(data.preferences).language == language
         snapshot = startup.application.snapshot()
         assert snapshot.state is ApplicationState.READY and snapshot.active is None
         assert snapshot.counters == ProductionCounters() and snapshot.batch_id is None
@@ -146,15 +147,21 @@ def test_saved_apply_language_restart_and_no_production_side_effects(
         close_window(window)
         delivery.detach()
     restored = load_startup(data)
+    restored_delivery = FutureDelivery()
+    restored_window = create_window(restored, restored_delivery)
     try:
+        assert restored_window.language_selector.currentData() == language
+        assert restored_window.isRightToLeft() == (language == "lzh")
         assert restored.prepared is not None
         assert restored.prepared.configuration.recipe_id == "second"
         assert (
-            restored.preferences is not None and restored.preferences.language == "zh"
+            restored.preferences is not None
+            and restored.preferences.language == language
         )
         assert restored.machine == startup.machine
     finally:
-        close(restored)
+        close_window(restored_window)
+        restored_delivery.detach()
 
 
 def test_unchanged_apply_still_notifies_and_persists_preferences(

@@ -213,7 +213,7 @@ class AlarmPage(HistoryEventTable):
                 {0: full_time, 3: text(state_key, lang)},
             )
         if self.rows and self.table.currentRow() < 0:
-            self.table.selectRow(0)
+            self.table.setCurrentCell(0, 0)
         self._details()
         self.refresh_status()
 

@@ -86,7 +86,7 @@ Qt-independent `localization/languages.py`. Static base text/resolution and auth
 translations live in `localization/catalog.py` and `localization/translations.py`.
 Configuration preferences persist only the selected code and import that identity
 contract; visual styling and widgets consume Localization directly. The shared
-Qt interface covers 745 maintained keys across 64 locales. This includes
+Qt interface covers 745 maintained keys across 65 locales. This includes
 Production and Recipe actions, camera and Model setup, PLC settings and
 diagnostics, Records, Batch, Audit, Alarms and report export.
 Both the incomplete-selection guidance and unavailable recorded Recipe ID
@@ -107,7 +107,7 @@ The UI language at Export determines the PDF language. `zh` selects Simplified
 Chinese and every other supported locale selects English.
 
 UI language codes are exact: `zh` (Simplified Chinese), `zh-TW` (Traditional Chinese),
-`en` (English), `ja` (Japanese),
+`en` (English), `lzh` (Literary Chinese, 文言), `ja` (Japanese),
 `ko` (Korean), `es` (Spanish), `pt-BR` (Brazilian Portuguese), `it` (Italian),
 `id` (Indonesian), `fr` (French), `de` (German), `ru` (Russian), `tr` (Turkish),
 `nl` (Dutch), `pl` (Polish), `uk` (Ukrainian), `ro` (Romanian), `cs` (Czech),
@@ -128,10 +128,10 @@ Afrikaans and Zulu use Latin script;
 Hausa preserves ɓ/ɗ/ƙ and Uzbek uses oʻ/gʻ. Alternative scripts are not aliases.
 `az-Latn` supports Latin-script Azerbaijani only; `az` and other scripts are not aliases.
 The collapsed selector uses compact language labels; its popup shows full native
-names in a single column that expands to fit all 64 languages when screen height
+names in a single column that expands to fit all 65 languages when screen height
 permits. On shorter screens the popup stays within the available work area and
-provides scrolling. Display order pins `zh`, `zh-TW`, `en`, then sorts Latin-script
-native names case/accent-insensitively. Greek, Cyrillic, Armenian, Georgian,
+provides scrolling. Display order pins `zh`, `zh-TW`, `en`, then `lzh` (文言). The
+remaining Latin-script native names sort case/accent-insensitively. Greek, Cyrillic, Armenian, Georgian,
 Japanese, Korean, Thai, Devanagari, Bengali, Tamil, Telugu, Sinhala, Ethiopic and Khmer groups follow;
 native-name order is stable within groups.
 This presentation order is independent of saved codes and does not change with
@@ -146,15 +146,16 @@ icon-only action names remain localized. Routine explanations that repeat labels
 states or other controls are omitted. Tooltips identify actions, explain essential
 operation limits, or retain elided identities and specific operator-recovery
 information. Routine runtime telemetry and diagnostic expansions are omitted.
-Each language identity declares its horizontal Qt layout direction. All 64 released
-codes use LTR. Direction metadata for Literary Chinese (`lzh`) and Arabic (`ar`)
-does not register either code for selection, validation or persistence. There is
-one saved language preference. The portable viewer owns its selection in memory.
-Literary Chinese uses horizontal Han text in authored order with an installed
-Chinese serif and system fallback. Its calendar uses the Traditional Chinese
-locale on the supported Qt runtime. Technical editors
-retain the original value, sign, separators and units. PDF language selection
-and the Web observer use their existing policies.
+Each language identity declares its horizontal Qt layout direction. Literary
+Chinese (`lzh`, 文言) uses RTL in the normal and portable windows. The other
+64 languages use LTR. The `ar` direction entry remains reserved for isolated RTL
+validation. The normal application saves the language preference. Portable History
+keeps its choice in memory. Literary Chinese has authored
+captions for every maintained key and all seven optional native keys. It uses
+traditional Han characters in authored order, installed Chinese serif fonts
+with system fallback, and the Traditional Chinese calendar locale. Technical
+editors retain the original value, sign, separators and units. PDF exports
+from 文言 use English. The Web observer retains its own language policy.
 Qt visual acceptance uses the normal application fonts
 at the [portrait and landscape workstation profiles](field-ui-validation.md#native-screenshots-and-geometry).
 Windows must provide fonts for the selected script,
@@ -386,7 +387,7 @@ Session changes refresh the menu and role-dependent controls.
 Account dialogs close when their actor loses the required identity/role. Close
 invalidates UI delivery and waits for the existing Application-owned worker cleanup.
 The current-user tooltip distinguishes first setup from unavailable storage. Identity menus, roles, forms,
-account management and feedback have native catalog entries in all 64 supported
+account management and feedback have native catalog entries in all 65 supported
 languages. Open identity dialogs refresh their captions without losing entered
 values or selected role identities. Unrelated optional UI entries retain their
 English fallback. Passwords are cleared from
