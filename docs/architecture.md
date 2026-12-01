@@ -1167,6 +1167,23 @@ includes a Cycle containing both OK and NG. Existing compressed channel evidence
 provides OK/NG membership on the History owner; this does not change the schema,
 stored aggregate judgment or status precedence. The Cycles page applies the filter
 before keyset paging and resets paging when the selection changes.
+
+For a selective OK or NG filter, normal and portable History examine at most
+128 candidate Cycles per owner turn, including nonmatches. Each query starts
+with the highest stored record ID and the farthest time/ID key in its date and
+Batch scope. Later inserts, including backdated completions, are eligible on a
+new page request. Between turns the reader keeps its last examined key and up
+to 51 matching IDs. It releases the SQLite cursor and holds no read transaction.
+The production owner rotates the continuation behind queued work, so accepted
+Cycle writes and Run facts can commit during the scan. At capacity it can keep
+one active scan off the queue to preserve the lifecycle command reserve.
+At page completion it loads surviving records and their image links, continuing
+the search if retention removed a match needed for the page or its lookahead.
+Both navigation directions return one newest-first page. Cancellation stops
+further slices. A read failure completes the request with an error. Close drains
+admitted work on the existing owner. Portable review uses the same scan on its
+immutable connection and counts the entire page as one of its 16 pending requests.
+
 Page entry, filters and Refresh request data; the scalar warning refresh
 does not poll the database. The read-only detail matrix uses stored camera order
 and slot/ChannelId mappings, with one row per camera. Each channel shows its business

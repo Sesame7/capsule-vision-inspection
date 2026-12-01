@@ -4,9 +4,9 @@ import json
 import sqlite3
 import zlib
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from concurrent.futures import Future
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -61,6 +61,7 @@ from .records_query import BatchChoices, RecordsScope
 from .report_scope import HistoryQuery as HistoryQuery
 from .report_scope import (
     ReportRequest,
+    business_mask,
     capture_report,
     register_result_filter,
     validate_batch_report_request,
@@ -202,6 +203,11 @@ class HistorySubmission:
 class _Read:
     query: HistoryQuery
     future: Future[HistoryPageData]
+    scan: CyclePageScan | None
+
+    def fail(self, error: BaseException) -> None:
+        if self.scan is None or self.future.set_running_or_notify_cancel():
+            self.future.set_exception(error)
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,14 +334,9 @@ def _display_evidence(
     return HistoryImageEvidence(size, display_findings(evidence.findings, geometry))
 
 
-def read_history_page(
-    connection: sqlite3.Connection,
-    query: HistoryQuery,
-    *,
-    has_images: bool,
-    on_image_failure: Callable[[sqlite3.Error], None] | None = None,
-) -> HistoryPageData:
-    """Read persisted Cycle evidence on the caller's SQLite owner."""
+def _history_batches(
+    connection: sqlite3.Connection, query: HistoryQuery, high_id: int | None
+) -> tuple[tuple[str, str | None, float], ...]:
     clauses: list[str] = []
     args: list[object] = []
     for field, op, value in (
@@ -345,24 +346,34 @@ def read_history_page(
         if value is not None:
             clauses.append(f"{field} {op} ?")
             args.append(value)
+    first_bound = ""
+    if high_id is not None:
+        first_bound = " AND first.id <= ?"
+        clauses.append("id <= ?")
+        args = [high_id, *args, high_id]
     date_where = " WHERE " + " AND ".join(clauses) if clauses else ""
     batches = cast(
         list[tuple[str, str | None, float]],
         connection.execute(
             "SELECT batch_segment,batch_label,(SELECT MIN(first.completed_at) "
-            "FROM cycles AS first WHERE first.batch_segment=cycles.batch_segment) FROM cycles"
+            f"FROM cycles AS first WHERE first.batch_segment=cycles.batch_segment{first_bound}) FROM cycles"
             + date_where
             + " GROUP BY batch_segment ORDER BY MAX(completed_at) DESC LIMIT 100",
             args,
         ).fetchall(),
     )
-    clauses, args = query.conditions()
-    if query.cursor is not None:
-        clauses.append("(completed_at,id) " + (">" if query.newer else "<") + " (?,?)")
-        args.extend(query.cursor)
+    return tuple(batches)
+
+
+def _page_rows(
+    connection: sqlite3.Connection,
+    clauses: list[str],
+    args: list[object],
+    query: HistoryQuery,
+) -> list[tuple[object, ...]]:
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     order = "ASC" if query.newer else "DESC"
-    rows = cast(
+    return cast(
         list[tuple[object, ...]],
         connection.execute(
             "SELECT id,completed_at,batch_segment,batch_label,run_id,cycle_id,recipe_id,model_id,model_sha,"
@@ -375,6 +386,16 @@ def read_history_page(
             [*args, query.limit + 1],
         ).fetchall(),
     )
+
+
+def _history_page(
+    connection: sqlite3.Connection,
+    query: HistoryQuery,
+    rows: list[tuple[object, ...]],
+    high_id: int | None,
+    has_images: bool,
+    on_image_failure: Callable[[sqlite3.Error], None] | None,
+) -> HistoryPageData:
     visible = rows[: query.limit]
     images: dict[tuple[int, str], Path] = {}
     if has_images and visible:
@@ -395,8 +416,164 @@ def read_history_page(
     )
     return HistoryPageData(
         tuple(reversed(records)) if query.newer else records,
-        tuple(batches),
+        _history_batches(connection, query, high_id),
         len(rows) > query.limit,
+    )
+
+
+_CYCLES_PER_READ = 128
+
+
+class CyclePageScan:
+    """Keyset walk over immutable Cycle identities. Keep only page IDs and one lookahead."""
+
+    def __init__(self, query: HistoryQuery) -> None:
+        self.query = query
+        self._cursor = query.cursor
+        self._high_id: int | None = None
+        self._end: tuple[float, int] | None = None
+        self._matches: list[int] = []
+
+    def _candidates(
+        self, db: sqlite3.Connection, end: tuple[float, int], high_id: int
+    ) -> Generator[tuple[float, int, bool]]:
+        query = self.query
+        after, through, order = (
+            (">", "<=", "ASC") if query.newer else ("<", ">=", "DESC")
+        )
+        near = query.since if query.newer else query.until
+        near_op = ">=" if query.newer else "<"
+        spans: list[tuple[str, list[object]]] = []
+        if self._cursor is not None:
+            beyond = self._cursor >= end if query.newer else self._cursor <= end
+            if beyond:
+                return
+            stamp, record_id = self._cursor
+            if near is None or (stamp >= near if query.newer else stamp < near):
+                # SQLite can seek on both index columns with timestamp equality.
+                # A tuple inequality alone revisits long runs of tied timestamps.
+                spans.append((f"completed_at = ? AND id {after} ?", [stamp, record_id]))
+                near, near_op = stamp, after
+        dates, values = f"completed_at {through} ?", [end[0]]
+        if near is not None:
+            dates += f" AND completed_at {near_op} ?"
+            values.append(near)
+        spans.append((dates, list(values)))
+        batch = "batch_segment = ? AND " if query.batch_segment is not None else ""
+        prefix: list[object] = [high_id]
+        if query.batch_segment is not None:
+            prefix.append(query.batch_segment)
+        eligible = "id <= ?" + (" AND batch_label IS NULL" if query.unbatched else "")
+        scalar = " OR ".join(query.scalar_terms())
+        detail = "CAST(detail AS BLOB)"
+        evidence = f"CASE WHEN {scalar} THEN 1 ELSE {detail} END" if scalar else detail
+        mask = query.business_bits
+        remaining = _CYCLES_PER_READ
+        for span, args in spans:
+            # LIMIT applies to raw keys, including nonmatches. Excluding new
+            # IDs and evaluating OR membership never prolongs this index walk.
+            with closing(
+                db.execute(
+                    f"SELECT completed_at,id,CASE WHEN {eligible} THEN {evidence} END "
+                    f"FROM cycles WHERE {batch}{span} ORDER BY completed_at {order},id {order} LIMIT ?",
+                    [*prefix, *args, remaining],
+                )
+            ) as candidates:
+                for stamp, record_id, fact in candidates:
+                    position = (stamp, record_id)
+                    beyond = position > end if query.newer else position < end
+                    if beyond:
+                        return
+                    remaining -= 1
+                    # sqlite3 steps ahead before returning each row. Decode only
+                    # the current candidate so rows after the lookahead stay unread.
+                    matches = (
+                        bool(business_mask(fact) & mask)
+                        if isinstance(fact, bytes)
+                        else fact == 1
+                    )
+                    yield stamp, record_id, matches
+            if not remaining:
+                return
+
+    def advance(
+        self,
+        db: sqlite3.Connection,
+        *,
+        has_images: bool,
+        on_image_failure: Callable[[sqlite3.Error], None] | None = None,
+    ) -> HistoryPageData | None:
+        query = self.query
+        if self._high_id is None:
+            # An insert can be backdated anywhere in the time order. The ID
+            # watermark excludes it, and the far key stops a scan chasing appends.
+            self._high_id = cast(
+                int, db.execute("SELECT coalesce(max(id),0) FROM cycles").fetchone()[0]
+            )
+            clauses, args = query.scope_conditions()
+            scope = " WHERE " + " AND ".join(clauses) if clauses else ""
+            opposite = "DESC" if query.newer else "ASC"
+            self._end = db.execute(
+                f"SELECT completed_at,id FROM cycles{scope} ORDER BY completed_at {opposite},id {opposite} LIMIT 1",
+                args,
+            ).fetchone()
+        count = 0
+        full = False
+        if self._end is not None:
+            with closing(self._candidates(db, self._end, self._high_id)) as candidates:
+                for stamp, record_id, matches in candidates:
+                    count += 1
+                    self._cursor = stamp, record_id
+                    if matches:
+                        self._matches.append(record_id)
+                        if len(self._matches) > query.limit:
+                            full = True
+                            break
+        exhausted = self._cursor == self._end or (not full and count < _CYCLES_PER_READ)
+        if not full and not exhausted:
+            return None
+        rows: list[tuple[object, ...]] = []
+        if self._matches:
+            slots = ",".join("?" for _ in self._matches)
+            rows = _page_rows(db, [f"id IN ({slots})"], list(self._matches), query)
+        if not exhausted and len(rows) <= query.limit:
+            # Retention may have removed some early matches. Resume beyond the
+            # last examined key until we have a surviving lookahead or run out.
+            self._matches = [cast(int, row[0]) for row in rows]
+            return None
+        return _history_page(
+            db, query, rows, self._high_id, has_images, on_image_failure
+        )
+
+
+def read_history_page(
+    connection: sqlite3.Connection,
+    query: HistoryQuery,
+    *,
+    has_images: bool,
+    on_image_failure: Callable[[sqlite3.Error], None] | None = None,
+) -> HistoryPageData:
+    """Read one complete page on the caller's connection."""
+    if query.uses_business_detail:
+        scan = CyclePageScan(query)
+        while (
+            page := scan.advance(
+                connection, has_images=has_images, on_image_failure=on_image_failure
+            )
+        ) is None:
+            pass
+        return page
+    clauses, args = query.conditions()
+    if query.cursor is not None:
+        clauses.append("(completed_at,id) " + (">" if query.newer else "<") + " (?,?)")
+        args.extend(query.cursor)
+    return _history_page(
+        connection,
+        query,
+        _page_rows(connection, clauses, args, query),
+        None,
+        has_images,
+        on_image_failure,
     )
 
 
@@ -559,7 +736,7 @@ def _capsule_labels(
 
 
 def request_ng_capsule_page(
-    submit: ng_capsule_sort.SubmitRead,
+    submit: records_query.SubmitRead,
     scope: RecordsScope,
     cursor: ng_capsules.CapsuleRow | None,
     newer: bool,
@@ -579,7 +756,7 @@ def request_ng_capsule_page(
             return replace(time_page, area_labels=tuple(sorted(scan.labels)))
         return _capsule_labels(db, scan.page())
 
-    return ng_capsule_sort.scheduled_page(submit, step)
+    return records_query.scheduled_page(submit, step)
 
 
 type _CycleEvidence = tuple[
@@ -1247,15 +1424,18 @@ class ProductionHistory:
         self._offer_fact(_Fact(run, write))
 
     def query(self, query: HistoryQuery | None = None) -> Future[HistoryPageData]:
+        query = query or HistoryQuery()
         future: Future[HistoryPageData] = Future()
-        future.set_running_or_notify_cancel()
+        scan = CyclePageScan(query) if query.uses_business_detail else None
+        if scan is None:
+            future.set_running_or_notify_cancel()
         with self._lock:
             try:
                 if not self._accepting:
                     raise RuntimeError(self._error or "History is closed")
                 if self._queue.qsize() >= self._capacity:
                     raise Full
-                self._queue.put_nowait(_Read(query or HistoryQuery(), future))
+                self._queue.put_nowait(_Read(query, future, scan))
                 self._lock.notify()
             except Full:
                 future.set_exception(
@@ -1563,8 +1743,18 @@ class ProductionHistory:
             on_image_failure=self._image_failure,
         )
 
+    def _read_slice(
+        self, connection: sqlite3.Connection, scan: CyclePageScan
+    ) -> HistoryPageData | None:
+        return scan.advance(
+            connection,
+            has_images=self._has_images,
+            on_image_failure=self._image_failure,
+        )
+
     def _run(self) -> None:
         connection: sqlite3.Connection | None = None
+        continuation: _Read | None = None
         item: HistorySubmission | _Read | _Operation | _Fact | PublishedImage | None = (
             None
         )
@@ -1577,18 +1767,33 @@ class ProductionHistory:
             self.initial_selection.set_result(selection)
             while True:
                 with self._lock:
-                    self._lock.wait_for(
-                        lambda: (
-                            not self._queue.empty()
-                            or bool(self._images)
-                            or not self._accepting
-                        ),
-                        timeout=60,
-                    )
+                    if continuation is None:
+                        self._lock.wait_for(
+                            lambda: (
+                                not self._queue.empty()
+                                or bool(self._images)
+                                or not self._accepting
+                            ),
+                            timeout=60,
+                        )
                     if not self._queue.empty():
                         item = self._queue.get_nowait()
                     else:
                         item = self._images.popleft() if self._images else None
+                    if continuation is not None:
+                        if continuation.future.cancelled():
+                            continuation.future.set_running_or_notify_cancel()
+                            continuation = None
+                        elif item is None:
+                            item, continuation = continuation, None
+                        elif self._queue.qsize() < self._capacity or (
+                            isinstance(item, _Read) and item.scan is not None
+                        ):
+                            # Rotate into an ordinary slot, or swap two scans.
+                            # Otherwise park this scan while the reserved command
+                            # slot becomes available again, including during Close.
+                            self._queue.put_nowait(continuation)
+                            continuation = None
                 if isinstance(item, PublishedImage):
                     self._write_image(connection, item)
                     continue
@@ -1650,12 +1855,26 @@ class ProductionHistory:
                         item.failed(exc)
                 elif isinstance(item, _Read):
                     try:
-                        item.future.set_result(self._read(connection, item.query))
+                        if item.scan is None:
+                            item.future.set_result(self._read(connection, item.query))
+                        elif item.future.cancelled():
+                            item.future.set_running_or_notify_cancel()
+                        else:
+                            page = self._read_slice(connection, item.scan)
+                            if page is None:
+                                continuation = item
+                            elif item.future.set_running_or_notify_cancel():
+                                item.future.set_result(page)
                     except Exception as exc:
                         self._failure(exc)
-                        item.future.set_exception(exc)
+                        item.fail(exc)
                 with self._lock:
-                    if not self._accepting and self._queue.empty() and not self._images:
+                    if (
+                        not self._accepting
+                        and self._queue.empty()
+                        and not self._images
+                        and continuation is None
+                    ):
                         break
         except BaseException as exc:
             self._failure(exc)
@@ -1671,10 +1890,12 @@ class ProductionHistory:
                     )
                     self._loss_persisted = False
             elif isinstance(item, _Read) and not item.future.done():
-                item.future.set_exception(RuntimeError(self._error))
+                item.fail(RuntimeError(self._error))
             elif isinstance(item, _Operation):
                 item.failed(RuntimeError(self._error))
         finally:
+            if continuation is not None and continuation is not item:
+                continuation.fail(RuntimeError(self._error or "History stopped"))
             with self._lock:
                 self._accepting = False
                 if self._images:
@@ -1690,9 +1911,7 @@ class ProductionHistory:
                     with self._lock:
                         self._failed += 1
                 elif isinstance(pending, _Read):
-                    pending.future.set_exception(
-                        RuntimeError(self._error or "History stopped")
-                    )
+                    pending.fail(RuntimeError(self._error or "History stopped"))
                 else:
                     pending.failed(RuntimeError(self._error or "History stopped"))
             if connection is not None:

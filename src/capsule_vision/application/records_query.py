@@ -1,10 +1,11 @@
 """Shared Records search scope and bounded, evidence-only identity lookups."""
 
 import sqlite3
+from collections.abc import Callable
 from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass, replace
 from threading import Event
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from .audit import AuditQuery, AuditRecord
 from .identity_models import Role
@@ -278,3 +279,40 @@ def scoped_audit_page(
 
     read(replace(query, associated_only=True))
     return done
+
+
+class SubmitRead(Protocol):
+    def __call__[T](self, read: Callable[[sqlite3.Connection], T], /) -> Future[T]: ...
+
+
+def scheduled_page[T](
+    submit: SubmitRead,
+    step: Callable[[sqlite3.Connection], T | None],
+    *,
+    retired: Callable[[], None] | None = None,
+) -> Future[T]:
+    """Yield after each slice. Retire admission when the final owner task settles."""
+    result: Future[T] = Future()
+
+    def advance(completed: Future[T | None] | None = None) -> None:
+        try:
+            if result.cancelled():
+                result.set_running_or_notify_cancel()
+            else:
+                page = completed.result() if completed is not None else None
+                if page is None:
+                    pending = submit(
+                        lambda db: None if result.cancelled() else step(db)
+                    )
+                    pending.add_done_callback(advance)
+                    return
+                if result.set_running_or_notify_cancel():
+                    result.set_result(page)
+        except BaseException as exc:
+            if result.set_running_or_notify_cancel():
+                result.set_exception(exc)
+        if retired is not None:
+            retired()
+
+    advance()
+    return result

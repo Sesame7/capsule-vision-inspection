@@ -2,18 +2,11 @@
 
 import sqlite3
 from collections.abc import Callable
-from concurrent.futures import Future
 from dataclasses import replace
-from typing import Protocol
 
 from . import ng_capsules
 from .ng_capsules import CapsuleFilter, CapsulePage, CapsuleRow, FrozenROI
 from .records_query import RecordsScope
-
-
-class SubmitRead(Protocol):
-    def __call__[T](self, read: Callable[[sqlite3.Connection], T], /) -> Future[T]: ...
-
 
 type GroupAreas = Callable[
     [sqlite3.Connection, tuple[CapsuleRow, ...], dict[int, FrozenROI]],
@@ -93,38 +86,3 @@ class AreaScan:
         return CapsulePage(
             tuple(rows), len(self._best) > 50, tuple(sorted(self.labels))
         )
-
-
-def scheduled_page(
-    submit: SubmitRead, step: Callable[[sqlite3.Connection], CapsulePage | None]
-) -> Future[CapsulePage]:
-    """Return one page, yielding the SQLite owner between slices. Cancellation ends admission."""
-    result: Future[CapsulePage] = Future()
-
-    def enqueue() -> None:
-        if result.cancelled():
-            return
-        try:
-            pending = submit(lambda db: None if result.cancelled() else step(db))
-        except Exception as exc:
-            if result.set_running_or_notify_cancel():
-                result.set_exception(exc)
-            return
-        pending.add_done_callback(completed)
-
-    def completed(future: Future[CapsulePage | None]) -> None:
-        if result.cancelled():
-            return
-        try:
-            page = future.result()  # Invoked only by the completed owner Future.
-        except Exception as exc:
-            if result.set_running_or_notify_cancel():
-                result.set_exception(exc)
-            return
-        if page is None:
-            enqueue()
-        elif result.set_running_or_notify_cancel():
-            result.set_result(page)
-
-    enqueue()
-    return result

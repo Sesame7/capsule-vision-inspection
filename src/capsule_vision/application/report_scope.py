@@ -28,19 +28,15 @@ def result_code(states: ResultFilter) -> str:
     )
 
 
+def business_mask(detail: bytes) -> int:
+    """Read coexisting OK/NG channel states from the original stored detail."""
+    channels: list[list[object]] = json.loads(zlib.decompress(detail))[0]
+    return int(any(c[3] == "OK" for c in channels)) | (
+        int(any(c[3] == "NG" for c in channels)) << 1
+    )
+
+
 def register_result_filter(db: sqlite3.Connection) -> None:
-    """Read existing immutable channel facts on the SQLite owner, before paging.
-
-    Older stores have no scalar OK/NG counts. Do not rewrite them or substitute
-    the Cycle's aggregate judgment for coexisting channel business states.
-    """
-
-    def business_mask(detail: bytes) -> int:
-        channels: list[list[object]] = json.loads(zlib.decompress(detail))[0]
-        return int(any(c[3] == "OK" for c in channels)) | (
-            int(any(c[3] == "NG" for c in channels)) << 1
-        )
-
     db.create_function("history_business_mask", 1, business_mask, deterministic=True)
 
 
@@ -64,7 +60,7 @@ class HistoryQuery:
         if type(self.result) is not frozenset or not self.result <= ALL_RESULTS:
             raise ValueError("Unknown History result filter")
 
-    def conditions(self) -> tuple[list[str], list[object]]:
+    def scope_conditions(self) -> tuple[list[str], list[object]]:
         clauses: list[str] = []
         args: list[object] = []
         for field_name, operator, value in (
@@ -75,18 +71,35 @@ class HistoryQuery:
             if value is not None:
                 clauses.append(f"{field_name} {operator} ?")
                 args.append(value)
-        if self.result != ALL_RESULTS:
-            states: list[str] = []
+        return clauses, args
+
+    @property
+    def uses_business_detail(self) -> bool:
+        return self.result != ALL_RESULTS and bool(self.business_bits)
+
+    @property
+    def business_bits(self) -> int:
+        return int("OK" in self.result) | (int("NG" in self.result) << 1)
+
+    def scalar_terms(self) -> list[str]:
+        return [
+            condition
             for state, condition in (
                 ("EMPTY", "empty_count > 0"),
                 ("UNKNOWN", "unknown_count > 0"),
                 ("ERROR", "technical = 'ERROR'"),
-            ):
-                if state in self.result:
-                    states.append(condition)
-            mask = int("OK" in self.result) | (int("NG" in self.result) << 1)
-            if mask:
-                states.append(f"(history_business_mask(detail) & {mask}) != 0")
+            )
+            if state in self.result
+        ]
+
+    def conditions(self) -> tuple[list[str], list[object]]:
+        clauses, args = self.scope_conditions()
+        if self.result != ALL_RESULTS:
+            states = self.scalar_terms()
+            if self.business_bits:
+                states.append(
+                    f"(history_business_mask(detail) & {self.business_bits}) != 0"
+                )
             clauses.append("(" + " OR ".join(states) + ")" if states else "0")
         if self.unbatched:
             clauses.append("batch_label IS NULL")

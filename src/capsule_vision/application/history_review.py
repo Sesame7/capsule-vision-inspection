@@ -6,7 +6,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import Condition
 from time import time
 
 from . import alarm_records, batch_review, ng_capsules, records_query
@@ -14,6 +14,7 @@ from .alarm_records import AlarmQuery, AlarmRecord
 from .batch_review import BatchDetail, BatchList
 from .history import (
     HISTORY_SCHEMA_VERSION,
+    CyclePageScan,
     HistoryPageData,
     HistoryQuery,
     read_history_page,
@@ -140,29 +141,65 @@ class HistoryReview:
         self._executor = executor
         self._connection = connection
         self._schema = schema
-        self._pending = BoundedSemaphore(16)
+        self._drain = Condition()
+        self._pending = 0
+        self._closing = False
+
+    def _request[T](self, start: Callable[[], Future[T]]) -> Future[T]:
+        with self._drain:
+            if self._closing or self._pending >= 16:
+                unavailable: Future[T] = Future()
+                reason = "is closed" if self._closing else "request capacity reached"
+                unavailable.set_exception(RuntimeError(f"History review {reason}"))
+                return unavailable
+            self._pending += 1
+        try:
+            return start()
+        except BaseException:
+            self._retire()
+            raise
+
+    def _retire(self) -> None:
+        with self._drain:
+            self._pending -= 1
+            if self._pending == 0:
+                self._drain.notify_all()
+
+    def _enqueue[T](self, read: Callable[[sqlite3.Connection], T]) -> Future[T]:
+        return self._executor.submit(read, self._connection)
 
     def _submit[T](self, read: Callable[[sqlite3.Connection], T]) -> Future[T]:
-        if not self._pending.acquire(blocking=False):
-            unavailable: Future[T] = Future()
-            unavailable.set_exception(
-                RuntimeError("History review request capacity reached")
-            )
-            return unavailable
-        try:
-            future = self._executor.submit(read, self._connection)
-        except RuntimeError:
-            self._pending.release()
-            raise
-        future.add_done_callback(lambda _: self._pending.release())
-        return future
+        def start() -> Future[T]:
+            future = self._enqueue(read)
+            future.add_done_callback(lambda _: self._retire())
+            return future
+
+        return self._request(start)
 
     def query(self, query: HistoryQuery | None = None) -> Future[HistoryPageData]:
-        return self._submit(
-            lambda db: read_history_page(
-                db, query or HistoryQuery(), has_images=self._schema.has_images
+        selected = query or HistoryQuery()
+        if not selected.uses_business_detail:
+            return self._submit(
+                lambda db: read_history_page(
+                    db, selected, has_images=self._schema.has_images
+                )
+            )
+        scan = CyclePageScan(selected)
+        return self._request(
+            lambda: records_query.scheduled_page(
+                self._enqueue,
+                lambda db: scan.advance(db, has_images=self._schema.has_images),
+                retired=self._retire,
             )
         )
+
+    def close(self) -> None:
+        # A queued db.close could otherwise overtake a previously accepted
+        # page's next slice. Drain outside Qt, then close on the owning thread.
+        with self._drain:
+            self._closing = True
+            self._drain.wait_for(lambda: self._pending == 0)
+        self._executor.submit(self._connection.close).result()
 
     def ng_capsule_page(
         self,
@@ -260,8 +297,9 @@ def open_history_review(directory: Path) -> Generator[HistoryReview]:
             raise HistoryReviewError(
                 f"Cannot open History package {directory}: {exc}"
             ) from exc
+        review = HistoryReview(root, executor, db, schema)
         try:
-            yield HistoryReview(root, executor, db, schema)
+            yield review
         finally:
             # The window detaches its consumers before this drain, outside Qt dispatch.
-            executor.submit(db.close).result()
+            review.close()
