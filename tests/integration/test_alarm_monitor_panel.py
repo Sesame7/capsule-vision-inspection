@@ -72,6 +72,7 @@ def test_explicit_word_is_displayed_saved_and_discarded(
         assert not panel.address.specialValueText()
         assert panel.address.text() == f"W{address}"
         panel.expand.click()
+        panel.refresh_preview.click()
         until(lambda: not page.busy and panel.table.rowCount() == 11)
         bit = panel.table.item(0, 1)
         assert (
@@ -604,8 +605,15 @@ def test_all_roles_preview_offline_and_only_engineers_edit(
             else:
                 identity.login(username, TEST_PASSWORD).result(WAIT)
             window.identity_controls.refresh()
+            previous_reads = len(reads)
             panel.expand.click()
+            assert not page.busy and len(reads) == previous_reads
+            assert (
+                panel.refresh_preview.isVisible() and panel.refresh_preview.isEnabled()
+            )
+            panel.refresh_preview.click()
             until(lambda: not page.busy and panel.table.rowCount() == 11)
+            assert len(reads) == previous_reads + 1
             assert panel.expand.isEnabled() and panel.table.isEnabled()
             assert panel.address.isEnabled() == (role >= Role.ENGINEER)
             assert panel.enabled.isEnabled() == (role >= Role.ENGINEER)
@@ -615,6 +623,8 @@ def test_all_roles_preview_offline_and_only_engineers_edit(
         assert len(reads) == 4 and not path.exists()
         path.write_bytes((EXAMPLES / "alternate-6.json").read_bytes())
         panel.expand.click()
+        assert not page.busy and panel.table.rowCount() == 11
+        panel.refresh_preview.click()
         until(lambda: not page.busy and panel.table.rowCount() == 6)
         window.set_language("de")
         assert cell(panel, 1, 0) == "Schutztür offen"
@@ -655,6 +665,7 @@ def test_offline_preview_close_waits_for_actual_worker(
     try:
         window.show()
         window.communication.alarm_panel.expand.click()
+        window.communication.alarm_panel.refresh_preview.click()
         until(entered.is_set)
         window.communication.request_close(lambda: None)
         assert not window.communication.closed
@@ -688,13 +699,14 @@ def test_late_offline_preview_cannot_replace_frozen_activation(
     try:
         window.show()
         panel.expand.click()
+        panel.refresh_preview.click()
         until(entered.is_set)
         observed[0] = AlarmSnapshot(
             "waiting",
             selection=StatusPreferences(True, word_address=120),
             definitions=load_alarm_definitions(EXAMPLES / "alternate-6.json"),
         )
-        page.update_alarm_snapshot(observed[0])
+        window.bridge.reporting_changed.emit(window.bridge.reporting_snapshot)
         release.set()
         until(lambda: not page.busy)
         assert panel.preview is None and panel.table.rowCount() == 6

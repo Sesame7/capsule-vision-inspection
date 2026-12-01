@@ -453,10 +453,10 @@ active count, last successful read and disclosure. Expansion survives refreshes
 and language changes. Signal / Bit / Value / State preserve definition order,
 polarity, translated names and full tooltips. Stale values have one table-level
 notice; there is no current active count from stale evidence. Applied target
-text appears only when the draft differs. Errors remain actionable. Disabled
-service previews use the existing bounded background file job, without PLC I/O.
-With Status off, opening the signal list shows the definition preview. Its count
-or a preview failure stays visible after the list is collapsed.
+text appears only when the draft differs. With Status off, any role can expand
+the signal list and choose **Refresh** to read the equipment-local definitions
+or the bundled fallback. Refresh requires an idle shared worker and a stopped
+Watch. The last preview count or failure stays visible after collapse.
 The global alarm strip remains an alarm-read observation, independent of
 heartbeat-write success.
 
@@ -578,8 +578,9 @@ Requests snapshot the saved diagnostic endpoint. When the diagnostic draft diffe
 the effective target appears above Watch, including any differing timeout or
 FINS/UDP routing and the saved Unit ID for Modbus. The selector identifies the
 group to remove. Read and Auto read every configured Watch group in order.
-The table shows Group, Address, DEC, HEX and Last successful read. The columns
-reserve readable heading and value widths and share the remaining space.
+The table shows Group, Address, DEC, HEX and Last successful read. The last
+column fits its current localized heading and a full timestamp. The first four
+columns share the remaining width. Refreshing values keeps the columns in place.
 The last column shows local `HH:mm:ss.SSS` from the validated response's completion timestamp,
 not delayed Qt delivery. Failed/malformed reads retain the last successful values
 and timestamp, with an ERR marker on the affected group, a stale/error icon and
@@ -612,7 +613,9 @@ watches and automatic reporting transactions remain outside this trail.
 TCP node negotiation remains with the serial network owner. Late responses cannot
 replace a newer request's presentation.
 
-**Save settings** atomically writes the communication preferences and strictly
+Connections evaluates the Diagnostics and Web drafts independently for endpoint
+feedback and Web controls. **Save settings** validates the complete current
+draft, atomically writes the communication preferences and strictly
 decodes the saved bytes. Failed intent or a refused replacement that leaves the
 previous valid file intact preserves the draft and its effective endpoint.
 Unsaved fields never change reporting admission. An active session retains its

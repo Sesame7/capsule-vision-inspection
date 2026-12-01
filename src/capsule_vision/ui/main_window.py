@@ -1793,7 +1793,7 @@ class MainWindow(QMainWindow):
         plc = f"{register} · {acknowledged.sequence if acknowledged and acknowledged.sequence is not None else '—'}"
         self.communication.web_panel.refresh()
         alarms = self.bridge.application.alarm_snapshot()
-        self.communication.update_alarm_snapshot(alarms)
+        self.communication.alarm_panel.set_snapshot(alarms)
         state_text = self.state_label.text()
         state = self.snapshot.state
         compact_fault = (

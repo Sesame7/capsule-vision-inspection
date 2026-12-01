@@ -386,6 +386,46 @@ def test_web_power_waits_for_shared_communication_worker(
     assert identity.audit.page(query).result(WAIT) == audit_before
 
 
+def test_busy_read_does_not_queue_an_offline_alarm_refresh(
+    settings_window: tuple[Startup, MainWindow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    startup, window = settings_window
+    page, panel = window.communication, window.communication.alarm_panel
+    entered, release = Event(), Event()
+
+    def read(request: CommunicationRequest) -> CommunicationResponse:
+        entered.set()
+        assert release.wait(WAIT)
+        return CommunicationResponse(request, (17,), 1, datetime.now(UTC))
+
+    monkeypatch.setattr(page, "_execute", read)
+    with patch.object(
+        startup.application,
+        "preview_alarm_definitions",
+        wraps=startup.application.preview_alarm_definitions,
+    ) as preview:
+        try:
+            assert page.dispatch(RequestKind.READ)
+            until(entered.is_set)
+            panel.expand.click()
+            assert (
+                panel.refresh_preview.isVisible()
+                and not panel.refresh_preview.isEnabled()
+            )
+            panel.refresh_preview.click()
+        finally:
+            release.set()
+            until(lambda: not page.busy)
+        window.bridge.reporting_changed.emit(window.bridge.reporting_snapshot)
+        assert not page.busy and panel.table.rowCount() == 0
+        preview.assert_not_called()
+        assert panel.refresh_preview.isEnabled()
+        panel.refresh_preview.click()
+        until(lambda: not page.busy)
+        preview.assert_called_once_with()
+        assert panel.table.rowCount() == 11
+
+
 def test_web_power_only_persists_enablement_and_apply_uses_saved_network(
     settings_window: tuple[Startup, MainWindow],
     monkeypatch: pytest.MonkeyPatch,
@@ -466,6 +506,23 @@ def test_web_power_only_persists_enablement_and_apply_uses_saved_network(
     assert panel.apply_changes.accessibleName() == text(
         "web_apply_changes", window.language
     )
+    # An overlapping Status address prevents a whole-file Save. It leaves both
+    # the saved diagnostic target and the clean Web restart independently usable.
+    before = startup.data.communication.read_bytes()
+    page.running_address.setValue(49)
+    assert page.save_settings.isEnabled() and page.manual_endpoint.isHidden()
+    page.save_settings.click()
+    assert "overlap" in page.preferences_status.toolTip()
+    assert startup.data.communication.read_bytes() == before
+    page.host.setText("0.0.0.0")
+    assert "127.0.0.1:9600" in page.manual_endpoint.text()
+    assert panel.apply_changes.isEnabled() and not panel.dirty
+    with QSignalBlocker(panel.host):
+        panel.host.setText("0.0.0.0")
+    with patch.object(runtime, "apply") as apply:
+        panel.requested.emit("apply")
+        apply.assert_not_called()
+    page.reload_settings()
     panel.host.setText("0.0.0.0")
     assert not panel.apply_changes.isEnabled()
     panel.requested.emit("apply")
@@ -2283,8 +2340,7 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
     for width, height in ((1080, 1920), (1920, 1080)):
         window.resize(width, height)
         QApplication.processEvents()
-        slots, columns = watch_layout()
-        layouts[width] = slots, columns
+        slots, _ = watch_layout()
         assert all(
             slot.top() == 0
             and slot.height() == Style.touch
@@ -2293,17 +2349,17 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
         )
         gaps = [right.left() - left.right() - 1 for left, right in pairwise(slots)]
         assert gaps == [Style.small, Style.small, Style.small, Style.small // 2]
-        assert (
-            sum(columns) == table.viewport().width()
-            and table.horizontalScrollBar().maximum() == 0
-        )
-        assert columns[0] < table.width() / 4 and columns[4] >= max(columns[:4])
-        assert columns[4] >= table.fontMetrics().horizontalAdvance(expected_time) + 8
         selector.setCurrentIndex(1 - selector.currentIndex())
         for language in VISUAL_LANGUAGES:
             window.set_language(language)
             QApplication.processEvents()
-            assert watch_layout() == (slots, columns)
+            current_slots, columns = watch_layout()
+            assert current_slots == slots
+            assert sum(columns) == table.viewport().width()
+            assert table.horizontalScrollBar().maximum() == 0
+            assert (
+                columns[4] >= table.fontMetrics().horizontalAdvance(expected_time) + 8
+            )
             assert tuple(button.size() for button in actions) == sizes
             for button, caption, meaning in (
                 (panel.enabled, "plc_enable", "plc_enable"),
@@ -2364,6 +2420,7 @@ def test_multilingual_communication_actions_preserve_slots_and_full_meaning(
             for column, available in enumerate(columns):
                 assert table.horizontalHeaderItem(column) is not None
                 assert header.sectionSizeHint(column) <= available
+        layouts[width] = watch_layout()
 
     panel.enabled.click()
     assert panel.enabled.isChecked() and page.dirty

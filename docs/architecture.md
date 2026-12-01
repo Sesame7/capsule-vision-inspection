@@ -456,9 +456,10 @@ card presents that same evidence without additional PLC reads. A failed alarm
 read retains the word and time as stale. Selection replacement clears the
 published observations before activation. A preserved baseline is used for
 event comparison until a successful read publishes new evidence. Disabled-monitor
-definition previews are separate read-only file jobs on the Communication
-page's existing bounded worker/delivery path. They never substitute for active
-definitions, issue PLC requests or change History.
+definitions load only on explicit **Refresh**, using the Communication page's
+bounded, read-only file job. Expanding the list and receiving status updates
+perform no file I/O and queue no preview. Active views always use the monitor's
+frozen definitions.
 
 One nonblocking handoff carries all transitions from a word to the existing
 History SQLite owner. Its bounded queue retains the lifecycle slot for Run
@@ -1732,7 +1733,8 @@ Write has an explicit localized verb beside the register address and values.
 Save and service power controls retain visible verbs. Compact captioned actions
 keep stable widths across languages and states, with four-pixel horizontal
 padding and a two-pixel focus allowance.
-Watch columns reserve language-stable heading/value budgets before sharing surplus width.
+The Watch table fits the last successful read to its current localized heading
+and a millisecond timestamp. Qt stretches the remaining columns to the viewport.
 History wraps pagination below filters when their compact icon group cannot share
 a row. Date and filter budgets use that row's available space, retaining equal
 pagination buttons and bounded shared date/Batch and tab-specific selectors. Dynamic values may

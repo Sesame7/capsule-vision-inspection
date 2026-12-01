@@ -6,14 +6,12 @@ from concurrent.futures import Future
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
-from math import ceil
 from pathlib import Path
 from threading import Event, Thread
 
 from PySide6.QtCore import (
     QEvent,
     QObject,
-    QRect,
     QSize,
     Qt,
     QThread,
@@ -23,7 +21,6 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
-    QFontMetricsF,
     QHideEvent,
     QResizeEvent,
 )
@@ -43,8 +40,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
-    QStyle,
-    QStyleOptionHeader,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -52,7 +47,6 @@ from PySide6.QtWidgets import (
 )
 
 from capsule_vision.application import ProductionApplication
-from capsule_vision.application.alarm_monitor import AlarmSnapshot
 from capsule_vision.application.audit import (
     AuditOperation,
     AuditUnavailable,
@@ -116,12 +110,13 @@ from capsule_vision.configuration.alarm_definitions import (
 from capsule_vision.configuration.communication_preferences import (
     CommunicationPreferences,
     StatusPreferences,
+    WebPreferences,
     communication_publication,
     load_communication_preferences,
 )
 from capsule_vision.configuration.process_parameters import ProcessCatalog
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import LANGUAGES, Language
+from capsule_vision.localization.languages import Language
 from capsule_vision.web.runtime import WebRuntime
 
 from .alarm_monitor_panel import AlarmMonitorPanel
@@ -339,7 +334,6 @@ class CommunicationPage(QWidget):
         self._diagnostics_reload_required = False
         self._settings_message, self._settings_detail = "", ""
         self._web_issue_key = ""
-        self._alarm_preview_attempted = False
         self._discard_dialog: QMessageBox | None = None
         self._close_draft_dialog: QMessageBox | None = None
         self._after_settings_save: Callable[[bool], None] | None = None
@@ -409,7 +403,9 @@ class CommunicationPage(QWidget):
         self.heartbeat_address = self.alarm_panel.heartbeat_address
         self.fault_address = self.alarm_panel.fault_address
         self.running_address = self.alarm_panel.running_address
-        self.alarm_panel.preview_requested.connect(self._preview_alarm_definitions)
+        self.alarm_panel.refresh_preview.clicked.connect(
+            self._preview_alarm_definitions
+        )
         layout.addWidget(self.alarm_panel)
         self.alarm_panel.hide()  # Explicit launchers without saved communication settings.
         self._service_titles = (
@@ -593,10 +589,9 @@ class CommunicationPage(QWidget):
         self.watch_table.setObjectName("commWatchTable")
         self.watch_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.watch_table.verticalHeader().hide()
-        self.watch_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Fixed
-        )
-        self.watch_table.horizontalHeader().setMinimumSectionSize(90)
+        header = self.watch_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         self.watch_table.setMinimumWidth(200)
         self.watch_table.setTextElideMode(Qt.TextElideMode.ElideRight)
         watch.addWidget(self.watch_table)
@@ -665,7 +660,6 @@ class CommunicationPage(QWidget):
         self.set_language("zh")
         self.service_cards.installEventFilter(self)
         self.scroll_area.viewport().installEventFilter(self)
-        self.watch_table.viewport().installEventFilter(self)
 
     def _caption(self, key: str) -> QLabel:
         label = QLabel()
@@ -769,12 +763,6 @@ class CommunicationPage(QWidget):
         self._arrange_services()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self.watch_table.viewport() and event.type() in (
-            QEvent.Type.Resize,
-            QEvent.Type.Show,
-            QEvent.Type.LayoutRequest,
-        ):
-            self._size_watch_columns()
         if watched in (
             self.service_cards,
             self.scroll_area.viewport(),
@@ -787,50 +775,6 @@ class CommunicationPage(QWidget):
             # appears. Content minimums can temporarily exceed this viewport.
             self._arrange_services()
         return super().eventFilter(watched, event)
-
-    def _size_watch_columns(self) -> None:
-        header = self.watch_table.horizontalHeader()
-        metrics = QFontMetricsF(header.font())
-        widths: list[int] = []
-        for column, (key, sample) in enumerate(
-            zip(
-                (
-                    "comm_table_group",
-                    "comm_word_address",
-                    "comm_dec",
-                    "comm_table_hex",
-                    "comm_last_read",
-                ),
-                ("", "W32767", "65535", "0xFFFF", "23:59:59.999"),
-                strict=True,
-            )
-        ):
-            option = QStyleOptionHeader()
-            header.initStyleOptionForIndex(option, column)
-            option.rect = QRect(0, 0, 100, header.height())
-            contents = header.style().subElementRect(
-                QStyle.SubElement.SE_HeaderLabel, option, header
-            )
-            widths.append(
-                max(
-                    header.minimumSectionSize(),
-                    ceil(
-                        max(
-                            metrics.horizontalAdvance(text(key, lang))
-                            for lang in LANGUAGES
-                        )
-                    )
-                    + option.rect.width()
-                    - contents.width()
-                    + Style.small,
-                    ceil(metrics.horizontalAdvance(sample)) + 2 * Style.small,
-                )
-            )
-        spare = max(0, self.watch_table.viewport().width() - sum(widths))
-        for column, width in enumerate(widths):
-            self.watch_table.setColumnWidth(
-                column, width + spare // 5 + (column < spare % 5)
-            )
 
     def _align_service_titles(self) -> None:
         # Share a local title slot, not a screen coordinate. Only the current
@@ -918,15 +862,17 @@ class CommunicationPage(QWidget):
             FinsAddress(*(f.value() for f in self.source)),
         )
 
-    def _draft_preferences(self) -> CommunicationPreferences:
+    def _draft_preferences(
+        self, diagnostic: Endpoint | None = None, web: WebPreferences | None = None
+    ) -> CommunicationPreferences:
         return CommunicationPreferences(
             self.reporting_panel.selection()
             if self.reporting_panel
             else self._reporting.reporting_selection()
             if self._reporting
             else self._preferences.reporting,
-            self.diagnostic_selection(),
-            self.web_panel.preferences(),
+            self.diagnostic_selection() if diagnostic is None else diagnostic,
+            self.web_panel.preferences() if web is None else web,
             StatusPreferences(
                 self.alarm_enabled.isChecked(),
                 FinsTcpEndpoint(
@@ -1041,18 +987,15 @@ class CommunicationPage(QWidget):
             if dialog is not None:
                 dialog.reject()
 
-    def _effective_target_text(self) -> str:
+    def _effective_target_text(self, draft: Endpoint | None) -> str:
         if self._diagnostics_reload_required:
             return f"{text('comm_effective_endpoint', self.language)} · {text('unavailable', self.language)}"
         saved = self._preferences.diagnostic
-        try:
-            if (
-                self.diagnostic_selection() == saved
-                and self._settings_message != "configuration_confirmation_incomplete"
-            ):
-                return ""
-        except ValueError:
-            pass  # An invalid draft still uses the saved target.
+        if (
+            draft == saved
+            and self._settings_message != "configuration_confirmation_incomplete"
+        ):
+            return ""
         parts = [
             text("comm_effective_endpoint", self.language),
             protocol_name(saved),
@@ -1072,17 +1015,29 @@ class CommunicationPage(QWidget):
                     )
         return " · ".join(parts)
 
+    def _web_draft(self) -> WebPreferences | None:
+        try:
+            return self.web_panel.preferences()
+        except ValueError:
+            return None
+
     def _render_preferences(self) -> None:
-        target = self._effective_target_text()
+        self.web_panel.saved = self._preferences.web
+        web = self._web_draft()
+        diagnostic = None
+        try:
+            diagnostic = self.diagnostic_selection()
+            dirty = (
+                web is None
+                or self._draft_preferences(diagnostic, web) != self._preferences
+            )
+        except ValueError:
+            dirty = True
+        target = self._effective_target_text(diagnostic)
         self.manual_endpoint.setText(target)
         self.manual_endpoint.setAccessibleName(target)
         self.manual_endpoint.setVisible(bool(target))
-        dirty = self.dirty
-        self.web_panel.saved = self._preferences.web
-        try:
-            self.web_panel.dirty = self.web_panel.preferences() != self._preferences.web
-        except ValueError:
-            self.web_panel.dirty = True
+        self.web_panel.dirty = web != self._preferences.web
         engineer = permits(self._application, Role.ENGINEER)
         self.alarm_panel.set_editable(
             engineer and not (self._closing or self._disposed or self._file_finished),
@@ -1134,7 +1089,9 @@ class CommunicationPage(QWidget):
         editable = not (
             self.busy or self._auto_refresh or self._closing or self._disposed
         )
-        self.alarm_panel.refresh_preview.setEnabled(editable)
+        self.alarm_panel.refresh_preview.setEnabled(
+            editable and self._application is not None
+        )
         incomplete = self._settings_message == "configuration_confirmation_incomplete"
         review = (
             incomplete
@@ -1179,31 +1136,19 @@ class CommunicationPage(QWidget):
         self._settings_message = self._settings_detail = ""
         self._render_preferences()
 
-    def update_alarm_snapshot(self, snapshot: AlarmSnapshot) -> None:
-        if snapshot.selection != self.alarm_panel.snapshot.selection:
-            self._alarm_preview_attempted = False
-            self.alarm_panel.set_preview(None)
-        self.alarm_panel.set_snapshot(snapshot)
-        if (
-            snapshot.state == "off"
-            and self.alarm_panel.expand.isChecked()
-            and not self._alarm_preview_attempted
-        ):
-            self._preview_alarm_definitions()
-
     def _preview_alarm_definitions(self) -> None:
         app = self._application
         if (
             app is None
-            or app.alarm_snapshot().state != "off"
             or self.busy
             or self._auto_refresh
             or self._closing
             or self._disposed
         ):
             return
-        self._alarm_preview_attempted = True
         snapshot = app.alarm_snapshot()
+        if snapshot.state != "off":
+            return
 
         def finished(value: object, error: BaseException | None) -> None:
             # A file read cannot replace an activation's frozen definitions.
@@ -1583,7 +1528,8 @@ class CommunicationPage(QWidget):
         if action != "power" and (not secondary or action != secondary):
             return
         if action == "apply" and (
-            self.web_panel.dirty or not self.web_panel.saved_available
+            not self.web_panel.saved_available
+            or self._web_draft() != self._preferences.web
         ):
             return
         self.web_panel.operation_error = ""
@@ -1796,7 +1742,15 @@ class CommunicationPage(QWidget):
         self._render_watch()
         self._refresh()
         self._arrange_services()
-        self._size_watch_columns()
+        header = self.watch_table.horizontalHeader()
+        header.resizeSection(
+            4,
+            max(
+                header.sectionSizeHint(4),
+                self.watch_table.fontMetrics().horizontalAdvance("23:59:59.999")
+                + 2 * Style.small,
+            ),
+        )
 
     def _snapshot(self, kind: RequestKind, count: int = 1) -> CommunicationRequest:
         values = (

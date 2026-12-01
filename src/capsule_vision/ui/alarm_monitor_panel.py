@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -41,8 +41,6 @@ from .style import (
 
 
 class AlarmMonitorPanel(QFrame):
-    preview_requested = Signal()
-
     def __init__(self) -> None:
         super().__init__()
         self.language: Language = "zh"
@@ -191,14 +189,14 @@ class AlarmMonitorPanel(QFrame):
         detail_layout.addWidget(self.table)
         root.addWidget(self.details)
         self.details.hide()
-        self.expand.toggled.connect(self._expanded)
+        self.expand.toggled.connect(self.details.setVisible)
+        self.expand.toggled.connect(self.refresh)
         self.enabled.toggled.connect(self._render_power)
         self.host.textChanged.connect(self._refresh_applied_target)
         self.port.valueChanged.connect(self._refresh_applied_target)
         self.address.valueChanged.connect(self._refresh_applied_target)
         self.heartbeat_address.valueChanged.connect(self._refresh_applied_target)
         self.fault_address.valueChanged.connect(self._refresh_applied_target)
-        self.refresh_preview.clicked.connect(self.preview_requested)
         self.set_language(self.language)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -306,14 +304,10 @@ class AlarmMonitorPanel(QFrame):
         self.applied_target.setAccessibleName(value)
         self.applied_target.setStyleSheet(f"color: {theme_colors(self).secondary};")
 
-    def _expanded(self, expanded: bool) -> None:
-        self.details.setVisible(expanded)
-        self.refresh()
-        if expanded and self.snapshot.state == "off":
-            self.preview_requested.emit()
-
     def set_snapshot(self, snapshot: AlarmSnapshot) -> None:
         if snapshot != self.snapshot:
+            if snapshot.selection != self.snapshot.selection:
+                self.preview, self.preview_issue = None, ""
             self.snapshot = snapshot
             self.refresh()
 
