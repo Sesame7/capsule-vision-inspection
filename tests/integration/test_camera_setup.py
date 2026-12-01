@@ -1315,7 +1315,7 @@ def test_camera_controls_share_connection_until_next_refresh_or_command(
     camera_screen: tuple[MainWindow, VisionPage, ControlledEngine],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, page, _ = camera_screen
+    window, page, _ = camera_screen
     owner, sources = page.connection, page.sources
     assert owner is not None and sources is not None
     page.set_source_mode("basler")
@@ -1340,7 +1340,7 @@ def test_camera_controls_share_connection_until_next_refresh_or_command(
     with monkeypatch.context() as patch:
         patch.setattr(owner, "source_snapshot", observe)
         patch.setattr(owner, "capture_image", unexpected_capture)
-        page.refresh()
+        window.bridge.source_connection_changed.emit(connected)
         card = page.camera_cards[camera]
         assert reads == 1 and page.connection_status.text() == "1/6"
         assert card.device.currentText() == "1001 · Test camera"
@@ -1351,6 +1351,7 @@ def test_camera_controls_share_connection_until_next_refresh_or_command(
         page.capture.click()
         assert not page.capture.isEnabled() and page.connection_status.text() == "0/6"
         assert card.device.isEnabled() and card.summary == ""
+        window.bridge.source_connection_changed.emit(disconnected)
         assert camera not in page.draft.bounds
 
 

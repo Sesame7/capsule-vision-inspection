@@ -1726,6 +1726,8 @@ def test_capture_timeout_cancel_and_busy_boundary_are_deterministic(
         "start",
         "page",
         "role",
+        "logout",
+        "editing",
         "loss",
         "invalid_image",
         "late_switch",
@@ -1901,11 +1903,35 @@ def test_vision_continuous_preview(
             window.navigate(4)
             reopened = window.vision_workspace
             assert reopened is not None and not reopened.capture.isChecked()
-        elif action == "role":
+        elif action == "editing":
+            release = Event()
+            try:
+                assert window.editing.run_io(
+                    lambda: release.wait(WAIT), lambda _v, _e: None
+                )
+                assert pending.cancelled() and not workspace.capture.isEnabled()
+            finally:
+                release.set()
+            until(lambda: not window.editing.busy)
+            assert workspace.capture.isEnabled()
+        elif action in ("role", "logout"):
             revision = app.session_revision
-            owner.login("Actor", TEST_PASSWORD).result(WAIT)
-            window.identity_controls.refresh()
-            assert pending.cancelled() and workspace.capture.isEnabled()
+            if action == "role":
+                owner.login("Actor", TEST_PASSWORD).result(WAIT)
+            else:
+                owner.logout()
+            workspace.refresh()
+            assert not pending.done()
+
+            def skip_presentation(*_args: object) -> None:
+                pass
+
+            with monkeypatch.context() as patch:
+                patch.setattr(workspace, "refresh", skip_presentation)
+                window.identity_controls.refresh()
+                assert pending.cancelled()
+            workspace.refresh()
+            assert workspace.capture.isEnabled() is (action == "role")
             with pytest.raises(StaleSessionError):
                 original_capture(CameraId("CAM1"), timeout=None, revision=revision)
         elif action == "loss":

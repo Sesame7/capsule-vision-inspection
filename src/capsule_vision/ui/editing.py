@@ -31,6 +31,7 @@ class PendingRoiInput:
 
 class EditingCoordinator(QObject):
     changed = Signal()
+    work_changed = Signal()
     applied = Signal(object)
     recipe_published = Signal(str)
 
@@ -94,6 +95,11 @@ class EditingCoordinator(QObject):
             in (ApplicationState.UNCONFIGURED, ApplicationState.READY)
         )
 
+    def _notify_work_changed(self) -> None:
+        # A change in editability can settle a Cameras draft before its consumers read it.
+        self.work_changed.emit()
+        self.changed.emit()
+
     def run_io(
         self,
         work: Callable[[], object],
@@ -119,7 +125,7 @@ class EditingCoordinator(QObject):
         self._thread = Thread(target=run, name=name, daemon=False)
         self._thread.start()
         self._monitor.start()
-        self.changed.emit()
+        self._notify_work_changed()
         return True
 
     def run_model_io(
@@ -264,7 +270,7 @@ class EditingCoordinator(QObject):
             completed, self._process_completion = self._process_completion, None
             completed(error if isinstance(error, BaseException) else None)
             self.bridge.refresh()
-            self.changed.emit()
+            self._notify_work_changed()
             if self._after_idle is not None:
                 after, self._after_idle = self._after_idle, None
                 after()
@@ -288,7 +294,7 @@ class EditingCoordinator(QObject):
             failure = failure or RuntimeError("Closing")
         if completed is not None:
             completed(value, failure)
-        self.changed.emit()
+        self._notify_work_changed()
         if not self.busy and self._after_idle is not None:
             after, self._after_idle = self._after_idle, None
             after()
@@ -307,12 +313,12 @@ class EditingCoordinator(QObject):
             self._after_idle = after
         else:
             after()
-        self.changed.emit()
+        self._notify_work_changed()
 
     def resume(self, *, notify: bool = True) -> None:
         self.closing = False
         if notify:
-            self.changed.emit()
+            self._notify_work_changed()
 
     def dispose(self) -> None:
         if self.busy:

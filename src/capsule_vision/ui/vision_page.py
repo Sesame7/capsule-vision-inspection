@@ -622,7 +622,6 @@ class VisionPage(QWidget):
         self._reflow_timer.setSingleShot(True)
         self._reflow_timer.timeout.connect(self._arrange_workspace)
         self.set_language(language)
-        self.switch_camera()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -892,7 +891,7 @@ class VisionPage(QWidget):
     def identity_changed(self) -> None:
         if self._decision is not None:
             self._decision.reject()
-        self.refresh()
+        self.reconcile(reference_changed=self.frame is not None)
 
     def editable(self) -> bool:
         return (
@@ -953,7 +952,8 @@ class VisionPage(QWidget):
         self.selected_index = (
             pending.roi.slot if pending and pending.camera == self.camera else 0
         )
-        self.sync_size(keep_input=True)
+        if self.sync_size(keep_input=True):
+            self._changed()
         if self.sources is not None:
             self.folder.setText(self.sources.definition.camera(self.camera).folder)
             self.loop.blockSignals(True)
@@ -1200,7 +1200,7 @@ class VisionPage(QWidget):
         if self._capture_future is not None:
             self.cancel_capture()
             return
-        if self._can_capture():
+        if self._can_capture(self._connection_snapshot()):
             app = self.editing.bridge.application
             # A brief Production Start/Stop can finish before queued frame delivery.
             self._preview_admission = (app.snapshot().generation, app.session_revision)
@@ -1225,12 +1225,12 @@ class VisionPage(QWidget):
         self._capture_delivery.watch(str(self._capture_token), future)
         return True
 
-    def _can_capture(self) -> bool:
+    def _can_capture(self, connection: SourceConnectionSnapshot | None) -> bool:
         return (
             permits(self.editing.bridge.application, Role.OPERATOR)
             and self._setup_available()
             and not self._reading
-            and self._preview_source_ready(self._connection_snapshot())
+            and self._preview_source_ready(connection)
         )
 
     def _preview_source_ready(
@@ -1273,7 +1273,9 @@ class VisionPage(QWidget):
         pending = self._capture_future
         if token != str(self._capture_token) or pending is None:
             return
-        if isinstance(error, CancelledError) or not self._can_capture():
+        if isinstance(error, CancelledError) or not self._can_capture(
+            self._connection_snapshot()
+        ):
             self.cancel_capture()
             return
         if isinstance(error, BaseException):
@@ -1350,7 +1352,7 @@ class VisionPage(QWidget):
                     self._report_error(error, "folder_reference_error")
                 elif isinstance(value, DisplayFrame):
                     self._reference_modes[camera] = "import"
-                    self._set_reference(value)
+                    self._set_reference(value, from_editing_job=True)
             if self._pending_reference:
                 self._pending_reference = False
                 self._request_reference(reload=False)
@@ -1370,29 +1372,17 @@ class VisionPage(QWidget):
         self._changed()
         self.refresh()
 
-    def _set_reference(self, frame: DisplayFrame | None) -> None:
+    def _set_reference(
+        self, frame: DisplayFrame | None, *, from_editing_job: bool = False
+    ) -> None:
         self.frame = frame
         self.canvas.set_frame(frame)
-        self.draft.bounds.pop(self.camera, None)
-        if self.canvas.model.size is not None:
-            self.draft.bounds[self.camera] = self.canvas.model.size
-        connection = self._connection_snapshot()
-        if connection is not None:
-            self._connection_bounds(connection, editable=self.editable())
-        self.select_roi(self.selected_index)
-        if frame is not None:
-            try:
-                if self.editable() and self.draft.initialize(
-                    self.camera, frame.image.shape[1], frame.image.shape[0]
-                ):
-                    self.sync_size()
-                    self._changed()
-                self.draft.camera(self.camera).validate_shape(
-                    (frame.image.shape[0], frame.image.shape[1], 3)
-                )
-            except ValueError as exc:
-                self._report_error(exc, "roi_geometry_error")
-            self.refresh()  # Incompatible saved geometry remains visible, never repaired.
+        self._error = ""
+        if from_editing_job:
+            # The shared worker notifies all draft consumers when this callback returns.
+            self.update_observations(reference_changed=True)
+        else:
+            self.reconcile(reference_changed=True)
 
     def _runtime_frame(self) -> DisplayFrame | None:
         source = (
@@ -1546,7 +1536,7 @@ class VisionPage(QWidget):
                 elif isinstance(value, _FolderReference):
                     self._folder_paths[camera] = value.paths
                     self._positions[camera] = value.index
-                    self._set_reference(value.frame)
+                    self._set_reference(value.frame, from_editing_job=True)
                     if value.error:
                         self._report_error(value.error, "folder_reference_error")
                         self.refresh()
@@ -1564,7 +1554,8 @@ class VisionPage(QWidget):
         self.canvas.cancel_gesture()
         self.selected_index = index
         self._error = ""
-        self.sync_size(keep_input=True)
+        if self.sync_size(keep_input=True):
+            self._changed()
         self.refresh()
 
     @staticmethod
@@ -1588,7 +1579,7 @@ class VisionPage(QWidget):
         if was_pending != (self.editing.pending_roi_input is not None):
             self._changed()
 
-    def sync_size(self, *, keep_input: bool = False) -> None:
+    def sync_size(self, *, keep_input: bool = False) -> bool:
         rois = self.draft.rois(self.camera)
         roi = rois[self.selected_index] if rois else None
         pending = self.editing.pending_roi_input
@@ -1605,34 +1596,21 @@ class VisionPage(QWidget):
             if line.text() != value:
                 with QSignalBlocker(line):
                     line.setText(value)
-        if (
-            keep_input
-            and pending is not None
-            and self.editing.pending_roi_input is None
-        ):
-            self._changed()
+        return pending is not None and self.editing.pending_roi_input is None
 
-    def refresh(self) -> None:
+    def refresh(self, connection: SourceConnectionSnapshot | None = None) -> None:
         colors = theme_colors(self)
-        while True:
+        if connection is None:
             connection = self._connection_snapshot()
-            identity = self.editing.bridge.application.identity
-            actor = identity.snapshot() if identity is not None else None
-            operator = actor is None or actor.permits(Role.OPERATOR)
-            engineer = actor is None or actor.permits(Role.ENGINEER)
-            available = self._setup_available()
-            editable = engineer and available
-            can_operate = operator and available
-            viewing = not self._reading and not self._preparing
-            can_capture = (
-                can_operate and viewing and self._preview_source_ready(connection)
-            )
-            # Cancellation and first-use initialization can notify other owners inline.
-            if self._capture_future is not None and not can_capture:
-                self._cancel_capture()
-                continue
-            if not self._connection_bounds(connection, editable=editable):
-                break
+        identity = self.editing.bridge.application.identity
+        actor = identity.snapshot() if identity is not None else None
+        operator = actor is None or actor.permits(Role.OPERATOR)
+        engineer = actor is None or actor.permits(Role.ENGINEER)
+        available = self._setup_available()
+        editable = engineer and available
+        can_operate = operator and available
+        viewing = not self._reading and not self._preparing
+        can_capture = can_operate and viewing and self._preview_source_ready(connection)
         sources_unlocked = editable and (connection is None or not connection.locked)
         source_editable = self.sources is not None and sources_unlocked
         self.canvas.rois = self.draft.rois(self.camera)
@@ -2093,14 +2071,16 @@ class VisionPage(QWidget):
             self._save_issue = None
             self._error = ""
             self._selector_key = None
-            self.sync_size()
+            if after is not None:
+                # Reopening can initialize first-use geometry after this discard.
+                self.sync_size()
+                after()
+                return
             scale, pan = self.canvas.model.scale, self.canvas.model.pan
-            self._changed()
-            self.refresh()
+            connection, _ = self.update_observations(draft_replaced=True)
+            self.refresh(connection)
             self.canvas.model.scale, self.canvas.model.pan = scale, pan
             self.canvas.update()
-            if after is not None:
-                after()
 
         self._preparing = self._reloading = True
         if not self._run_io(self.session.read_vision, completed):
@@ -2246,36 +2226,77 @@ class VisionPage(QWidget):
             card.setAccessibleName(f"{name} · {camera}")
             card.update()
 
-    def _connection_bounds(
-        self, snapshot: SourceConnectionSnapshot | None, *, editable: bool
+    def reconcile(self, *, reference_changed: bool = False) -> None:
+        connection, changed = self.update_observations(
+            reference_changed=reference_changed
+        )
+        while changed:
+            self._changed()  # All consumers, including this page, now see the full edit.
+            if self._connection_snapshot() == connection:
+                return
+            # A subscriber changed the source during notification.
+            connection, changed = self.update_observations()
+        self.refresh(connection)
+
+    def update_observations(
+        self, *, reference_changed: bool = False, draft_replaced: bool = False
+    ) -> tuple[SourceConnectionSnapshot | None, bool]:
+        """Settle capture and draft state before notifying any presentation consumer."""
+        connection = self._connection_snapshot()
+        if self._capture_future is not None and not self._can_capture(connection):
+            self._cancel_capture()
+            connection = self._connection_snapshot()
+        initialized = self._update_bounds(connection, reference_changed)
+        if (
+            reference_changed
+            and self.frame is not None
+            and (self.draft.rois(self.camera) or not self._error)
+        ):
+            try:
+                height, width = self.frame.image.shape[:2]
+                self.draft.camera(self.camera).validate_shape((height, width, 3))
+            except ValueError as exc:
+                self._report_error(exc, "roi_geometry_error")
+        changed = initialized or draft_replaced
+        if reference_changed or changed:
+            cleared_input = self.sync_size(keep_input=not draft_replaced)
+            changed = changed or cleared_input
+        return connection, changed
+
+    def _update_bounds(
+        self, connection: SourceConnectionSnapshot | None, reference_changed: bool
     ) -> bool:
+        observed = (
+            {row.camera_id: (row.width, row.height) for row in connection.cameras}
+            if connection is not None and connection.state is ConnectionState.CONNECTED
+            else {}
+        )
+        released = self._hardware_bounds - observed.keys()
+        for camera in released:
+            self.draft.bounds.pop(camera, None)
+        self._hardware_bounds = set(observed)
+        if self.camera not in observed and (
+            reference_changed or self.camera in released
+        ):
+            if self.frame is None:
+                self.draft.bounds.pop(self.camera, None)
+            else:
+                height, width = self.frame.image.shape[:2]
+                observed[self.camera] = (width, height)
+
         initialized = False
-        if snapshot is not None:
-            if snapshot.state is ConnectionState.CONNECTED:
-                for row in snapshot.cameras:
-                    if row.camera_id not in self._hardware_bounds and editable:
-                        try:
-                            initialized |= self.draft.initialize(
-                                row.camera_id, row.width, row.height
-                            )
-                        except ConfigurationError as exc:
-                            self._report_error(
-                                f"{row.camera_id}: {exc}", "roi_geometry_error"
-                            )
-                    self.draft.bounds[row.camera_id] = row.width, row.height
-                    self._hardware_bounds.add(row.camera_id)
-            elif self._hardware_bounds:
-                for identity in self._hardware_bounds:
-                    self.draft.bounds.pop(identity, None)
-                self._hardware_bounds.clear()
-                if self.frame is not None:
-                    self.draft.bounds[self.camera] = (
-                        self.frame.image.shape[1],
-                        self.frame.image.shape[0],
+        editable = bool(observed) and not self.draft.complete and self.editable()
+        for camera, size in observed.items():
+            if editable and not self.draft.rois(camera):
+                try:
+                    initialized |= self.draft.initialize(camera, *size)
+                except ConfigurationError as exc:
+                    self._report_error(
+                        f"{camera}: {exc}" if camera in self._hardware_bounds else exc,
+                        "roi_geometry_error",
                     )
-        if initialized:
-            self.sync_size(keep_input=True)
-            self._changed()
+            if self.draft.bounds.get(camera) != size:
+                self.draft.bounds[camera] = size
         return initialized
 
     def operation(self, action: Callable[[], None]) -> bool:
@@ -2354,6 +2375,8 @@ class VisionPage(QWidget):
                     after()
                 return
         self._preparing = True
+        if self._capture_future is not None:
+            self._cancel_capture()
         self._error = ""
         connection = self.connection.source_snapshot() if self.connection else None
         self.refresh()
@@ -2445,6 +2468,8 @@ class VisionPage(QWidget):
             self._capture_delivery.detach()
             self.frame = None
             self.canvas.set_frame(None)
+            for camera in self._hardware_bounds:
+                self.draft.bounds.pop(camera, None)
             self._leave()
             if after is not None:
                 after()

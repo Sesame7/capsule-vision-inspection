@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 from PySide6.QtCore import QEvent, QObject
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -25,9 +26,15 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
 )
+from tests.support.application import WAIT
 from tests.support.cycles import image_result
 from tests.support.qt import close_window, until
-from tests.support.startup import authenticated_startup, close, saved_data
+from tests.support.startup import (
+    TEST_PASSWORD,
+    authenticated_startup,
+    close,
+    saved_data,
+)
 
 from capsule_vision.application import (
     ApplicationError,
@@ -433,8 +440,19 @@ def test_partial_geometry_save_and_discard_keep_sources_and_view_separate(
     assert len(workspace.draft.camera_ids) == 5
     path = tmp_path / "import.png"
     write_image(path)
-    workspace.load_image(path)
-    until(lambda: not window.recipe_page.busy)
+    roi_counts: list[int] = []
+
+    def observe_draft() -> None:
+        roi_counts.append(len(workspace.draft.rois(CameraId("CAM1"))))
+
+    window.editing.changed.connect(observe_draft)
+    try:
+        workspace.load_image(path)
+        until(lambda: not window.recipe_page.busy)
+    finally:
+        window.editing.changed.disconnect(observe_draft)
+    # Job admission and settlement each publish one coherent observation.
+    assert roi_counts == [0, 6]
     assert workspace.frame is not None
     frame = workspace.frame
     assert len(workspace.draft.rois(CameraId("CAM1"))) == 6
@@ -542,6 +560,11 @@ def test_first_machine_save_uses_connected_dimensions_without_source_actions(
     with monkeypatch.context() as patch:
         patch.setattr(connection, "source_snapshot", lambda: observed)
         workspace.refresh()
+        assert not workspace.draft.bounds and not workspace.draft.dirty
+        notifications = QSignalSpy(window.editing.changed)
+        window.bridge.source_connection_changed.emit(observed)
+        workspace.refresh()
+        assert notifications.count() == 1
         assert workspace.draft.complete and workspace.frame is None
         assert workspace.draft.dirty and workspace.buttons["save"].isEnabled()
         assert workspace.canvas.model.size == (61, 20)
@@ -586,7 +609,7 @@ def test_first_layout_notification_rechecks_current_connection(
         patch.setattr(owner, "source_snapshot", lambda: observed)
         window.editing.changed.connect(disconnect_after_initialization)
         try:
-            page.refresh()
+            window.bridge.source_connection_changed.emit(observed)
         finally:
             window.editing.changed.disconnect(disconnect_after_initialization)
         assert page.draft.complete and page.draft.dirty and not data.machine.exists()
@@ -596,6 +619,79 @@ def test_first_layout_notification_rechecks_current_connection(
             page.buttons["save"].isEnabled() and page.source_modes["folder"].isEnabled()
         )
     assert not engines
+
+
+def test_connected_bounds_follow_role_and_draft_replacement(
+    first_run: tuple[MainWindow, VisionPage, ApplicationData, list[Engine]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, page, data, _engines = first_run
+    owner, identity = page.connection, window.bridge.application.identity
+    assert owner is not None and identity is not None and page.sources is not None
+    page.set_source_mode("basler")
+    for i, camera in enumerate(page.draft.camera_ids, 1):
+        page.sources.set_serial(camera, str(1000 + i))
+    page.sources.save()
+    disconnected = owner.source_snapshot()
+    connected = replace(
+        disconnected,
+        state=ConnectionState.CONNECTED,
+        cameras=tuple(
+            ConnectedCamera(row.camera_id, row.basler_serial, 60, 20)
+            for row in page.sources.saved.cameras
+        ),
+    )
+    identity.logout()
+    window.identity_controls.refresh()
+    observed = connected
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "source_snapshot", lambda: observed)
+        window.bridge.source_connection_changed.emit(observed)
+        assert page.draft.bounds[page.camera] == (60, 20) and not page.draft.dirty
+        identity.login("TestAdmin", TEST_PASSWORD).result(WAIT)
+        window.identity_controls.refresh()
+        assert page.draft.complete and page.draft.rois(page.camera)[0].rect.width == 10
+
+        page.coordinates["X"].setText("2")
+        assert page.editing.pending_roi_input is not None
+        observed = disconnected
+        window.bridge.source_connection_changed.emit(observed)
+        assert not page.draft.bounds and page.coordinates["X"].text() == "2"
+        observed = replace(
+            connected,
+            cameras=tuple(replace(row, width=72) for row in connected.cameras),
+        )
+        window.bridge.source_connection_changed.emit(observed)
+        assert page.draft.bounds[page.camera] == (72, 20)
+        assert page.draft.rois(page.camera)[0].rect.width == 10
+        assert page.coordinates["X"].text() == "2"
+
+        def discard() -> None:
+            dialog = next(d for d in page.findChildren(QMessageBox) if d.isVisible())
+            next(
+                b
+                for b in dialog.buttons()
+                if dialog.buttonRole(b) is QMessageBox.ButtonRole.DestructiveRole
+            ).click()
+            until(lambda: not window.editing.busy)
+
+        page.buttons["vision_discard"].click()
+        discard()
+        assert (
+            page.editing.pending_roi_input is None
+            and page.coordinates["X"].text() == "0"
+        )
+        assert page.draft.complete and page.draft.rois(page.camera)[0].rect.width == 12
+        assert not data.machine.exists()
+        window.navigate(0)
+        discard()
+        assert window.vision_workspace is None and not window.editing.vision_dirty
+        window.navigate(4)
+        reopened = window.vision_workspace
+        assert (
+            reopened is not None and reopened.draft.complete and reopened.frame is None
+        )
+        assert reopened.draft.rois(reopened.camera)[0].rect.width == 12
 
 
 def test_empty_gui_import_create_recipe_and_folder_start_without_json_edits(

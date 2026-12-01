@@ -1527,9 +1527,12 @@ One visible Save action sits beside Discard. With the existing editing permissio
 and locks, Save is available for draft edits, pending coordinates or the first publication of
 CameraSources or a complete MachineLayout. Unchanged drafts with their saved files
 leave Save disabled. Once CameraSources are saved, an uninitialized layout with no
-pending edits waits for ROI geometry. Connect and Disconnect update observed bounds
-while preserving existing source values and ROI geometry. First-time ROI
-initialization counts as a layout edit. A compact status symbol exposes clean,
+pending edits waits for ROI geometry. Cameras updates observed bounds on entry,
+when a reference or connection changes, and when saved drafts are reloaded.
+Disconnect releases device bounds and keeps the displayed reference's dimensions.
+When editing becomes available, connected dimensions can initialize missing ROIs.
+A single observation that initializes several cameras is one draft change.
+Refreshing the controls only presents that state. A compact status symbol exposes clean,
 dirty, saving or failed state through its symbol and localized accessible name,
 without a runtime tooltip.
 Previous, the image selector, Next and Refresh share the center of the image toolbar.
@@ -1709,7 +1712,8 @@ remain temporary viewing state. The action is disabled when clean, editing is lo
 IO is busy or preview is active. Changed saved camera identities/order require
 reopening the application; connected sources must be disconnected explicitly before
 reloading an externally changed source mapping. Navigation's Discard uses the same
-file reload and waits for its completion.
+file reload and waits for its completion. If the saved layout is missing, Cameras
+can initialize a new draft from connected dimensions on the next entry.
 
 Files use same-directory temporary write, fsync and atomic replace. Failures retain
 the previous file where replacement did not succeed, and preserve distinct partial

@@ -431,10 +431,11 @@ class MainWindow(QMainWindow):
         )
         self.production_recipes.feedback_changed.connect(self._render)
         self.editing.applied.connect(self._recipe_applied)
+        self.editing.work_changed.connect(self._vision_work_changed)
         self.editing.changed.connect(self._refresh_vision)
         self.editing.changed.connect(self._render)
-        bridge.snapshot_changed.connect(self._refresh_vision)
-        bridge.source_connection_changed.connect(self._refresh_vision)
+        bridge.snapshot_changed.connect(self._reconcile_vision)
+        bridge.source_connection_changed.connect(self._reconcile_vision)
         bridge.model_preparation_changed.connect(self._refresh_vision)
         bridge.frames_changed.connect(self._refresh_vision)
         self.communication = CommunicationPage(application=bridge.application)
@@ -592,6 +593,7 @@ class MainWindow(QMainWindow):
         workspace.setup_saved.connect(self._setup_saved)
         workspace.feedback_changed.connect(self._render)
         self._vision_layout.addWidget(workspace, 1)
+        workspace.switch_camera()
 
     def _vision_closed(self) -> None:
         if self.vision_workspace is not None:
@@ -693,6 +695,14 @@ class MainWindow(QMainWindow):
         self.ng_capsules.set_language(self.language)
         self.alarm_page.set_language(self.language)
         self.audit_page.set_language(self.language)
+
+    def _vision_work_changed(self) -> None:
+        if self.vision_workspace is not None:
+            self.vision_workspace.update_observations()
+
+    def _reconcile_vision(self) -> None:
+        if self.vision_workspace is not None:
+            self.vision_workspace.reconcile()
 
     def _refresh_vision(self) -> None:
         if self.vision_workspace is not None:
