@@ -3,11 +3,12 @@
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread, get_ident
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Slot
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -121,6 +122,180 @@ def test_snapshot_and_pixels_present_cards_once_per_refresh(
     ):
         card.present(frame, window.snapshot, window.language)
     assert not styles  # Identical live status must not repolish any card/button.
+
+
+@pytest.mark.parametrize("pixels_first", [True, False])
+def test_hidden_cards_resume_one_complete_observation_and_keep_accounting(
+    screen: tuple[MainWindow, FakeSession], pixels_first: bool
+) -> None:
+    window, session = screen
+    bridge = window.bridge
+    session.ready.set_result(None)
+    bridge.start()
+    until(lambda: window.snapshot.state is ApplicationState.RUNNING)
+    window.navigate(2)
+    cards = window.cards
+    assert all(not card.isVisible() for card in cards)
+
+    def publish(number: int) -> None:
+        for camera in bridge.frames.cameras:
+            frame = source_frame(camera, number)
+            frame = replace(frame, image=np.full_like(frame.image, (0, 0, number)))
+            assert bridge.frames.publish(frame, generation=window.snapshot.generation)
+
+    def complete(number: int) -> None:
+        receipt = bridge.application.begin_cycle(CycleId(number))
+        session.cycles[-1].accepted.set_result(None)
+        session.cycles[-1].result.set_result(production(number))
+        assert receipt.result.done()
+        bridge.refresh()
+
+    for cycle in (1, 2):
+        publish(cycle)
+        complete(cycle)
+    publish(3)
+    if pixels_first:
+        bridge.refresh()
+        publish(4)
+        complete(3)  # This observation delivers result 3 alongside pixels 4.
+    else:
+        complete(3)
+        complete(4)
+    window.set_theme("light")
+    window.set_language("en")
+    assert all(card.viewport.conversions == 0 for card in cards)
+    assert window.snapshot.counters == bridge.application.snapshot().counters
+    assert window.snapshot.counters.cycles_completed == (3 if pixels_first else 4)
+    window.navigate(0)
+    for card in cards:
+        assert card.viewport.conversions == 1
+        assert card.viewport.image.pixelColor(0, 0) == QColor(3, 0, 0)
+        assert (
+            card.result
+            and card.result.frame_id == source_frame(card.camera_layout.camera_id, 3).id
+        )
+        assert card.viewport.toolTip().endswith("· #3 · 7")
+    if pixels_first:
+        complete(4)
+    else:
+        publish(4)
+        bridge.refresh()
+    assert all(
+        card.result
+        and card.result.frame_id is not None
+        and card.result.frame_id.cycle_id == 4
+        and card.viewport.conversions == 2
+        and card.viewport.image.pixelColor(0, 0) == QColor(4, 0, 0)
+        for card in cards
+    )
+    assert window.snapshot.counters == bridge.application.snapshot().counters
+    assert window.snapshot.counters.cycles_completed == 4
+
+
+def test_reentry_samples_a_complete_cycle_that_arrived_between_polls(
+    screen: tuple[MainWindow, FakeSession],
+) -> None:
+    window, session = screen
+    bridge = window.bridge
+    session.ready.set_result(None)
+    bridge.start()
+    until(lambda: window.snapshot.state is ApplicationState.RUNNING)
+    window.navigate(2)
+    for number in (1, 2):
+        receipt = bridge.application.begin_cycle(CycleId(number))
+        session.cycles[-1].accepted.set_result(None)
+        for camera in bridge.frames.cameras:
+            assert bridge.frames.publish(
+                source_frame(camera, number), generation=window.snapshot.generation
+            )
+        session.cycles[-1].result.set_result(production(number))
+        assert receipt.result.done()
+        if number == 1:
+            bridge.refresh()
+    assert window.snapshot.counters.cycles_completed == 1
+    assert bridge.application.snapshot().counters.cycles_completed == 2
+    window.navigate(0)
+    assert window.snapshot.counters.cycles_completed == 2
+    for card in window.cards:
+        assert card.viewport.conversions == 1
+        assert (
+            card.result
+            and card.result.frame_id == source_frame(card.camera_layout.camera_id, 2).id
+        )
+
+
+@pytest.mark.parametrize(
+    "boundary", ["generation", "source", "shape", "sequence", "missing"]
+)
+def test_hidden_card_drops_incompatible_evidence(
+    screen: tuple[MainWindow, FakeSession], boundary: str
+) -> None:
+    window, _ = screen
+    card = window.cards[0]
+    first = source_frame(card.camera_layout.camera_id)
+    displayed = DisplayFrame(first.id, 1, 0.0, 1, first.image, "first source")
+    snapshot = replace(
+        window.snapshot,
+        state=ApplicationState.RUNNING,
+        generation=1,
+        latest_production_result=production(),
+    )
+    card.present(displayed, snapshot, "en")
+    assert card.result is not None
+    conversions = card.viewport.conversions
+    card.hide()
+    newer = replace(
+        displayed, revision=2, frame_id=replace(first.id, cycle_id=CycleId(2))
+    )
+    if boundary == "generation":
+        snapshot = replace(snapshot, generation=2)
+    elif boundary == "source":
+        newer = replace(newer, source_key="different source")
+    elif boundary == "shape":
+        newer = replace(newer, image=first.image[:10])
+    elif boundary == "sequence":
+        newer = replace(
+            newer, frame_id=replace(first.id, sequence=first.id.sequence + 1)
+        )
+    card.present(None if boundary == "missing" else newer, snapshot, "en")
+    assert card.viewport.conversions == conversions
+    card.show()
+    assert card.result is None
+    assert card.viewport.image.isNull() is (boundary in ("generation", "missing"))
+    assert text("pending", "en") in card.indicators[0].accessibleName()
+
+
+def test_camera_dpr_change_refreshes_icons_and_retains_pixels(
+    screen: tuple[MainWindow, FakeSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = screen
+    card = window.cards[0]
+    frame = source_frame(card.camera_layout.camera_id)
+    card.present(
+        DisplayFrame(frame.id, 1, 0.0, 1, frame.image),
+        replace(window.snapshot, generation=1, latest_production_result=production()),
+        "en",
+    )
+    result = card.result
+    assert result is not None
+    with (
+        patch.object(
+            card.camera_icon, "setPixmap", wraps=card.camera_icon.setPixmap
+        ) as header,
+        patch.object(
+            card.indicators[0], "setPixmap", wraps=card.indicators[0].setPixmap
+        ) as indicator,
+    ):
+        for scale in (2.0, 1.25, 1.0):
+            monkeypatch.setattr(card, "devicePixelRatioF", Mock(return_value=scale))
+            QApplication.sendEvent(card, QEvent(QEvent.Type.DevicePixelRatioChange))
+            assert header.call_args.args[0].devicePixelRatio() == scale
+            expected = indicator_icon(Indicator.OK).pixmap(QSize(24, 24), scale)
+            assert (
+                indicator.call_args.args[0].devicePixelRatio()
+                == expected.devicePixelRatio()
+            )
+            assert card.viewport.conversions == 1 and card.result is result
 
 
 class CommandReceiver(QObject):

@@ -1,6 +1,6 @@
 """Inspect camera card with a source image and six channel indicators."""
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -122,12 +122,17 @@ class CameraCard(QFrame):
         self.setObjectName("camera")
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self._snapshot: ProductionApplicationSnapshot | None = None
+        self._observation: tuple[DisplayFrame | None, CameraInspectionResult | None] = (
+            None,
+            None,
+        )
+        self._hidden_frame: DisplayFrame | None = None
         self.result: CameraInspectionResult | None = None
         self.language: Language = "zh"
-        self._indicator_styles: list[tuple[Indicator, bool, ThemeColors] | None] = [
-            None
-        ] * len(layout.slots)
-        self._icon_color = ""
+        self._indicator_styles: list[
+            tuple[Indicator, bool, ThemeColors, float] | None
+        ] = [None] * len(layout.slots)
+        self._icon_style: tuple[str, float] | None = None
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 6, 8, 8)
         root.setSpacing(Style.small)
@@ -199,16 +204,67 @@ class CameraCard(QFrame):
             )
         ):
             frame = None
+        result = matching_camera(frame, snapshot)
+        visible = self.isVisible()
+        last_hidden = self._hidden_frame
+        self._hidden_frame = frame if not visible or frame is last_hidden else None
+        latest = snapshot.latest_production_result
+        if (
+            frame is not None
+            and frame is self._hidden_frame
+            and result is None
+            and not snapshot.four_cycle_display
+            and latest is not None
+            and latest.cycle_id != frame.frame_id.cycle_id
+        ):
+            # A terminal can settle the previous raw image in the same poll that
+            # delivers newer pixels. Keep the newest compatible complete pair.
+            previous, evidence = self._observation
+            candidate = last_hidden or previous
+            if candidate is not frame:
+                settled = matching_camera(candidate, snapshot)
+                if settled is not None:
+                    previous, evidence = candidate, settled
+            if (
+                previous is not None
+                and evidence is not None
+                and previous.generation == frame.generation == snapshot.generation
+                and previous.frame_id.camera_id == frame.frame_id.camera_id
+                and previous.source_key == frame.source_key
+                and previous.image.shape == frame.image.shape
+                and previous.frame_id.cycle_id <= latest.cycle_id
+                and (
+                    previous is frame
+                    or previous.frame_id.cycle_id < frame.frame_id.cycle_id
+                )
+            ):
+                frame, result = previous, evidence
+        self._observation = frame, result
+        if visible:
+            self._present_visible()
+
+    def _present_visible(self) -> None:
+        frame, self.result = self._observation
         self.viewport.set_frame(frame)
-        self.result = matching_camera(frame, snapshot)
         self._render_card(frame)
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if (
+            event.type() in (QEvent.Type.Show, QEvent.Type.DevicePixelRatioChange)
+            and self.isVisible()
+            and self._snapshot is not None
+        ):
+            self._present_visible()
+        return handled
 
     def _render_card(self, frame: DisplayFrame | None) -> None:
         palette = theme_colors(self)
-        if self._icon_color != palette.primary:
-            self._icon_color = palette.primary
+        dpr = self.devicePixelRatioF()
+        if self._icon_style != (palette.primary, dpr):
+            self._icon_style = palette.primary, dpr
             self.camera_icon.setPixmap(
-                camera_icon(palette.primary).pixmap(Style.icon, Style.icon)
+                camera_icon(palette.primary).pixmap(QSize(Style.icon, Style.icon), dpr)
             )
         colors = {
             Indicator.PENDING: palette.secondary,
@@ -255,10 +311,12 @@ class CameraCard(QFrame):
                 channel is not None
                 and channel.assessment.technical_status is TechnicalStatus.ERROR
             )
-            presentation = state, error, palette
+            presentation = state, error, palette, dpr
             if presentation != self._indicator_styles[index]:
                 self._indicator_styles[index] = presentation
-                button.setPixmap(indicator_icon(state, colors[state]).pixmap(24, 24))
+                button.setPixmap(
+                    indicator_icon(state, colors[state]).pixmap(QSize(24, 24), dpr)
+                )
                 button.setStyleSheet(
                     f"border: 1px solid {palette.warning if error else 'transparent'}; border-radius: 8px;"
                 )

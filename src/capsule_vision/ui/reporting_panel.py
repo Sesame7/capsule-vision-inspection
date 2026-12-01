@@ -1,6 +1,6 @@
 """Compact next-Start preferences and bounded reporting-worker observations."""
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal, Slot
+from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, Signal, Slot
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (
     QComboBox,
@@ -30,6 +30,7 @@ from capsule_vision.communication.reporting import (
     ReportingMode,
     ReportingSelection,
     ReportingSettings,
+    ReportingSnapshot,
     ReportOutcome,
 )
 from capsule_vision.localization.catalog import text
@@ -54,6 +55,22 @@ _MERGE_MODES = {
 }
 
 
+def reporting_detail(snapshot: ReportingSnapshot | None) -> str:
+    if snapshot is None:
+        return ""
+    if snapshot.phase_issue:
+        return snapshot.phase_issue
+    issue = snapshot.failure_issue or snapshot.cleanup_issue
+    outcome = snapshot.last_outcome
+    if (
+        issue is None
+        and outcome
+        and outcome.outcome in (ReportOutcome.FAILED, ReportOutcome.REJECTED)
+    ):
+        issue = outcome.issue
+    return f"{issue.exception_type}: {issue.message}" if issue else ""
+
+
 class ReportingPanel(QFrame):
     edited = Signal()
 
@@ -62,6 +79,7 @@ class ReportingPanel(QFrame):
         self.controller = controller
         self.language: Language = "zh"
         self.state = ApplicationState.UNCONFIGURED
+        self._presented_health: tuple[str, str] | None = None
         self.can_manage = True
         self._syncing = False
         self._modbus = False
@@ -488,6 +506,12 @@ class ReportingPanel(QFrame):
         self.state = state
         self.refresh()
 
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() is QEvent.Type.DevicePixelRatioChange:
+            self.refresh()
+        return handled
+
     @Slot()
     def refresh(self) -> None:
         set_service_title(self.title_icon, self.title, "plc")
@@ -523,7 +547,6 @@ class ReportingPanel(QFrame):
                 self.language,
             )
         )
-        selected = self.controller.reporting_selection()
         udp = self.protocol.currentIndex() == 0
         modbus = self.protocol.currentIndex() == 2
         self.advanced.setEnabled(editable and udp)
@@ -553,9 +576,20 @@ class ReportingPanel(QFrame):
                 caption.setText(
                     text(caption_key, self.language) + (" *" if modbus else "")
                 )
+        # A full controls refresh can also change the health caption's language or theme.
+        self._presented_health = None
         snapshot = self.controller.reporting_snapshot()
-        key = "plc_disabled" if not selected.enabled else "plc_enabled"
-        if selected.enabled and self.state is ApplicationState.STARTING:
+        self.present_health(
+            snapshot,
+            reporting_detail(snapshot),
+            enabled=self.controller.reporting_selection().enabled,
+        )
+
+    def present_health(
+        self, snapshot: ReportingSnapshot | None, detail: str, *, enabled: bool
+    ) -> None:
+        key = "plc_enabled" if enabled else "plc_disabled"
+        if enabled and self.state is ApplicationState.STARTING:
             key = "plc_starting"
         if snapshot is not None and snapshot.thread_alive:
             key = (
@@ -573,6 +607,9 @@ class ReportingPanel(QFrame):
             key = "plc_report_failed"
         if snapshot is not None and snapshot.phase_issue:
             key = "plc_report_failed"
+        if self._presented_health == (key, detail):
+            return
+        self._presented_health = key, detail
         colors = theme_colors(self)
         status_keys = {
             "plc_disabled": "service_off",
@@ -594,19 +631,6 @@ class ReportingPanel(QFrame):
             if key == "plc_report_failed"
             else colors.warning,
         )
-        issue = None
-        phase = ""
-        if snapshot is not None:
-            phase = snapshot.phase_issue or ""
-            issue = snapshot.failure_issue or snapshot.cleanup_issue
-            outcome = snapshot.last_outcome
-            if (
-                issue is None
-                and outcome
-                and outcome.outcome in (ReportOutcome.FAILED, ReportOutcome.REJECTED)
-            ):
-                issue = outcome.issue
-        detail = phase or (f"{issue.exception_type}: {issue.message}" if issue else "")
         self.feedback.setText(detail)
         self.feedback.setAccessibleName(detail)
         self.feedback.setVisible(bool(detail))

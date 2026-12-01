@@ -6,7 +6,7 @@ from threading import Event, Thread, get_ident
 from unittest.mock import patch
 
 import pytest
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QAccessible, QFontMetricsF, QTextDocument
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
@@ -55,6 +55,35 @@ from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import LANGUAGES, Language
 from capsule_vision.ui.recipe_page import DirtyDecision
 from capsule_vision.ui.style import Style, Theme
+
+
+def test_recipe_icons_follow_theme_and_tuning_disclosure(
+    configured_screen: Screen,
+) -> None:
+    window, _, _ = configured_screen
+    page = window.recipe_page
+    icon_button = page.buttons["archive_open"]
+    before = icon_button.icon()
+    disclosure = page.expand_tuning["size"]
+    closed = disclosure.icon().pixmap(QSize(24, 24), 1.0).toImage()
+    for _ in range(3):
+        window.bridge.snapshot_changed.emit(window.snapshot)
+        window.bridge.frames_changed.emit(window.bridge.frames.snapshot())
+    assert icon_button.icon().cacheKey() == before.cacheKey()
+    page.open_preview("size")
+    assert disclosure.isChecked()
+    assert disclosure.icon().pixmap(QSize(24, 24), 1.0).toImage() != closed
+    page.open_preview("color")
+    assert not disclosure.isChecked()
+    assert disclosure.icon().pixmap(QSize(24, 24), 1.0).toImage() == closed
+    window.set_language("en")
+    assert disclosure.accessibleName() == text("tune_size", "en")
+    assert icon_button.icon().cacheKey() == before.cacheKey()
+    window.set_theme("light")
+    for dpr in (1.0, 1.25, 2.0):
+        pixmap = icon_button.icon().pixmap(QSize(24, 24), dpr)
+        assert pixmap.devicePixelRatio() == dpr
+        assert pixmap.toImage() != before.pixmap(QSize(24, 24), dpr).toImage()
 
 
 def test_archive_draft_save_discard_browse_and_runtime_locks(

@@ -197,7 +197,7 @@ def set_service_title(icon: QLabel, title: QLabel, symbol: str | QIcon) -> None:
     icon.setFixedSize(Style.icon, Style.icon)
     if isinstance(symbol, str):
         symbol = shell_icon(symbol, theme_colors(title).secondary)
-    icon.setPixmap(symbol.pixmap(Style.icon, Style.icon))
+    icon.setPixmap(symbol.pixmap(icon.size(), icon.devicePixelRatioF()))
 
 
 def set_service_status(

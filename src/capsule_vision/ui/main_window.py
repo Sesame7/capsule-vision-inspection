@@ -98,6 +98,7 @@ from .recipe_page import ModelLabelReader, RecipePage
 from .records_export import RecordsExport
 from .records_filters import RecordsFilters
 from .records_tabs import RecordsTabs
+from .reporting_panel import reporting_detail
 from .shell import PAGES, NavigationBar, StatusBar
 from .style import (
     Style,
@@ -473,7 +474,6 @@ class MainWindow(QMainWindow):
         self._history_access()
         if self.communication.reporting_panel is not None:
             self.communication.reporting_panel.update_state(self.snapshot.state)
-            bridge.reporting_changed.connect(self.communication.reporting_panel.refresh)
         for name in PAGES[1:]:
             if name == "page_recipe":
                 self.pages.addWidget(self.recipe_page)
@@ -737,6 +737,9 @@ class MainWindow(QMainWindow):
                 self._history_tab_changed(self.history_tabs.currentIndex())
         if index == 0:
             self.production_recipes.reload()
+            if self.pages.currentIndex() != 0:
+                # Observe any completed cycle before Show converts the cards.
+                self.bridge.refresh()
         if index == 2:
             self._command_issues.pop("communication_save", None)
         self.pages.setCurrentIndex(index)
@@ -758,6 +761,7 @@ class MainWindow(QMainWindow):
     def set_theme(self, theme: Theme) -> None:
         self.theme = theme
         apply_theme(self, theme)
+        self.recipe_page.refresh_theme()
         self._refresh_theme_icons()
         self.communication.set_language(self.language)
         self.history.set_language(self.language)
@@ -767,7 +771,6 @@ class MainWindow(QMainWindow):
     def _refresh_theme_icons(self) -> None:
         self.navbar.present(self.language, self.theme, self.pages.currentIndex())
         self.identity_controls.present(self.language)
-        self.recipe_page.refresh_theme()
         workspace = self.vision_workspace
         if workspace is not None:
             workspace.refresh_theme()
@@ -1180,8 +1183,9 @@ class MainWindow(QMainWindow):
             if started:
                 self._resolve_startup_notices("startup_source_unavailable")
             self.snapshot = snapshot
-            if self.communication.reporting_panel is not None:
-                self.communication.reporting_panel.update_state(snapshot.state)
+            panel = self.communication.reporting_panel
+            if panel is not None and panel.state is not snapshot.state:
+                panel.update_state(snapshot.state)
             self._render()
 
     @Slot(object)
@@ -1288,6 +1292,8 @@ class MainWindow(QMainWindow):
                 self.cards = tuple(CameraCard(camera) for camera in layouts)
                 self._columns = 0
                 self._arrange()
+                for card in self.cards:
+                    card.show()
             for card, camera in zip(self.cards, layouts, strict=True):
                 card.camera_layout = camera
         for card in self.cards:
@@ -1663,18 +1669,12 @@ class MainWindow(QMainWindow):
     def _refresh_status(self, *, refresh_feedback: bool = False) -> None:
         report = self.bridge.reporting_snapshot
         issues: list[tuple[str, str]] = []
-        report_detail = ""
+        report_detail = reporting_detail(report)
         if report:
             outcome = report.last_outcome
-            issue = report.failure_issue or report.cleanup_issue
             failed = outcome and outcome.outcome in (
                 ReportOutcome.FAILED,
                 ReportOutcome.REJECTED,
-            )
-            if issue is None and outcome and failed:
-                issue = outcome.issue
-            report_detail = report.phase_issue or (
-                f"{issue.exception_type}: {issue.message}" if issue else ""
             )
             if report_detail or failed:
                 issues.append((text("plc_report_failed", self.language), report_detail))
@@ -1707,6 +1707,10 @@ class MainWindow(QMainWindow):
             if self.bridge.reporting
             else None
         )
+        if self.communication.reporting_panel is not None and selection is not None:
+            self.communication.reporting_panel.present_health(
+                report, report_detail, enabled=selection.enabled
+            )
         settings = (
             self.bridge.application.reporting_for_generation(report.generation)
             if report

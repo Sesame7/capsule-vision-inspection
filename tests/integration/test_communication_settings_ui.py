@@ -176,6 +176,8 @@ def test_global_reporting_state_and_communication_details(
     monkeypatch.setattr(
         startup.application, "reporting_for_generation", frozen_settings
     )
+    runtime = WebRuntime(lambda _: pytest.fail("Unexpected Web startup"))
+    window.bind_web_runtime(runtime)
     QApplication.processEvents()
     header_controls = (
         panel.title,
@@ -200,7 +202,11 @@ def test_global_reporting_state_and_communication_details(
     def check(key: str, observation: ReportingSnapshot | None, health: str) -> None:
         observed[0] = observation
         window.event_frame.plc.setToolTip("stale diagnostics")
-        window.bridge.timer.timeout.emit()
+        with patch(
+            "capsule_vision.ui.reporting_panel.set_service_title"
+        ) as refresh_title:
+            window.bridge.timer.timeout.emit()
+            refresh_title.assert_not_called()
         label = window.event_frame.plc
         expected_ack = (
             observation.last_acknowledged.sequence
@@ -209,7 +215,7 @@ def test_global_reporting_state_and_communication_details(
         )
         assert label.text() == f"{'HR ' if modbus else 'W'}{base} · {expected_ack}"
         assert label.accessibleName() == label.text()
-        panel.refresh()
+        assert panel.service_status.text() == text(key, language)
         QApplication.processEvents()
         assert (
             tuple(
@@ -247,29 +253,41 @@ def test_global_reporting_state_and_communication_details(
             colors.warning,
         )
         live = replace(report, thread_alive=True, accepting=True)
-        check("web_running", live, colors.ok)
+        check("state_RUNNING", live, colors.ok)
         for number in (0, 9, 10, 9999, 65535):
             check(
-                "web_running",
+                "state_RUNNING",
                 replace(live, last_acknowledged=replace(ack, sequence=number)),
                 colors.ok,
             )
         check(
-            "web_running",
+            "state_RUNNING",
             replace(live, last_acknowledged=replace(ack, sequence=43)),
             colors.ok,
         )
         controller.set_reporting_selection(replace(selected, enabled=False))
         expected = before
-        check("web_running", live, colors.ok)
-        check("web_running", replace(live, accepting=False), colors.warning)
+        check("state_RUNNING", live, colors.ok)
+        check("STOPPING", replace(live, accepting=False), colors.warning)
         error = ReportingIssue("TimeoutError", "uncertain sequence ACK")
         for outcome in (ReportOutcome.FAILED, ReportOutcome.REJECTED):
             failure = replace(ack, outcome=outcome, issue=error)
-            check("technical_error", replace(live, last_outcome=failure), colors.ok)
+            check("state_RUNNING", replace(live, last_outcome=failure), colors.ok)
+            assert "uncertain sequence ACK" in panel.feedback.text()
         for field in ("failure_issue", "cleanup_issue"):
-            check("technical_error", replace(report, **{field: error}), colors.fault)
-        check("service_off", report, colors.secondary)
+            check("service_error", replace(report, **{field: error}), colors.fault)
+        web_failure = WebRuntimeSnapshot(state=WebState.FAILED, error="Web bind failed")
+        with patch.object(runtime, "snapshot", return_value=web_failure):
+            check(
+                "service_error", replace(live, phase_issue="late group"), colors.fault
+            )
+            assert panel.feedback.text() == "late group"
+            assert "Web bind failed" in window.event_label.accessibleDescription()
+            assert "late group" in window.event_label.accessibleDescription()
+            check("service_off", report, colors.secondary)
+            assert panel.feedback.isHidden()
+            assert "Web bind failed" in window.event_label.accessibleDescription()
+            assert "late group" not in window.event_label.accessibleDescription()
         controller.set_reporting_selection(
             replace(
                 selected,

@@ -138,6 +138,7 @@ def test_lamps_do_not_depend_on_camera_image_and_keep_fourth_evidence(
             assert card.viewport.grab().toImage() == fourth_pixels
             assert card.indicators[0].states == ("ok", "pending", "pending", "pending")
             # Blank camera at new eligibility keeps valid group progress.
+            card.hide()
             store.select_fourth(1, CycleId(8))
             store.retain_fourth_result(1, mixed_result(8))
             store.complete_group(new)
@@ -151,6 +152,7 @@ def test_lamps_do_not_depend_on_camera_image_and_keep_fourth_evidence(
                 ),
             )
             card.present(None, source.value, language)
+            card.show()
             assert card.viewport.image.isNull()
             assert card.indicator_group.height() == height
             publisher.publish()

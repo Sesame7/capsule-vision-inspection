@@ -1610,6 +1610,11 @@ Application state. When a higher-priority message clears, the strip immediately
 shows the next applicable message, if any. Routine preparation does not hide
 these issues.
 
+Reporting updates its editable controls when lifecycle, permissions or form inputs
+change. The health indicator and diagnostics follow service observations independently.
+Theme, display scale and language changes refresh the affected presentation. Recipe
+refreshes its themed assets on a theme change and its disclosure icon when toggled.
+
 The shell retains unresolved startup notices in the order reported. The strip
 and Recipe each show the applicable localized captions once and preserve every
 corresponding detail in order. The strip includes first-use camera setup
@@ -1809,6 +1814,15 @@ bounded latest-per-camera copies with generation, cycle, complete FrameId,
 dimensions and source key. Camera timing and per-Cycle channel results require
 a matching frame. Inspect retains the last image on Stop and hides prior-generation
 pixels during a new Start.
+Hidden Qt camera cards defer conversion to a Qt-owned image. Each card can reference
+the latest raw frame and its last complete image/result pair using the display
+store's immutable pixels. On return, it presents the latest pair it could match,
+including when pixels and results arrived in different polls. Navigation samples
+the bridge before showing Production so a newly completed cycle can appear on the
+first paint. A change of generation, source or image shape, or a conflicting
+frame identity, invalidates the pair. Frames
+without matching evidence have neutral per-Cycle indicators. The card skips
+intermediate images.
 Single-cycle PLC groups use the ordinary identity-matched single-Cycle image and
 single-result indicators, with authoritative physical-group counters. Group
 counting and four-exposure display are separate snapshot facts.

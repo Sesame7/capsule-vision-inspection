@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
+from functools import partial
 from html import escape
 from pathlib import Path
 from sys import get_int_max_str_digits
@@ -419,6 +420,7 @@ class RecipePage(QWidget):
                     self.open_preview(m)
 
             enabled.toggled.connect(toggle)
+            expand.toggled.connect(partial(self._set_tuning_icon, expand))
             expand.clicked.connect(expand_mode)
         inspection.addLayout(inspections)
         self.process_parameters = ProcessParametersCard()
@@ -534,6 +536,7 @@ class RecipePage(QWidget):
         bridge.frames_changed.connect(
             self.refresh_state
         )  # Eligibility only; references stay frozen.
+        self.refresh_theme()
         self.set_language("zh")
         self.reload()
         if self._startup_feedback(self.language)[0]:
@@ -721,11 +724,13 @@ class RecipePage(QWidget):
         ):
             self.buttons[key].setIcon(image_icon(tool, colors.primary))
         for button in self.expand_tuning.values():
-            button.setIcon(
-                shell_icon("chevron", colors.primary)
-                if button.isChecked()
-                else image_icon("next", colors.primary)
-            )
+            self._set_tuning_icon(button, button.isChecked())
+
+    def _set_tuning_icon(self, button: QPushButton, expanded: bool) -> None:
+        color = theme_colors(self).primary
+        button.setIcon(
+            shell_icon("chevron", color) if expanded else image_icon("next", color)
+        )
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -1035,7 +1040,6 @@ class RecipePage(QWidget):
         for mode, button in self.expand_tuning.items():
             button.setEnabled(can_tune)
             button.setChecked(self.preview is not None and self.preview.mode == mode)
-        self.refresh_theme()
         self._present_cache_status(
             self._matching_cache_preparation(model, preparation), browsing=browsing
         )
