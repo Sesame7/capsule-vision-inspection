@@ -1341,6 +1341,15 @@ class CommunicationPage(QWidget):
         if self.busy or self._closing:
             raise RuntimeError("Communication operation pending")
         self._file_finished = finished
+        error = self._start_worker(work, name=name)
+        if error is not None:
+            self._file_finished = None
+            raise error
+
+    def _start_worker(
+        self, work: Callable[[], object], *, name: str
+    ) -> Exception | None:
+        """Start already-admitted work. Its caller handles a failure to start."""
         self._sequence += 1
         self._completion = None
         future: Future[object] = Future()
@@ -1353,16 +1362,16 @@ class CommunicationPage(QWidget):
             else:
                 future.set_result(value)
 
-        self._delivery.watch(str(self._sequence), future)
-        self._thread = Thread(target=run, name=name, daemon=False)
         try:
+            self._delivery.watch(str(self._sequence), future)
+            self._thread = Thread(target=run, name=name, daemon=False)
             self._thread.start()
-        except RuntimeError:
+        except Exception as exc:
             self._thread = None
-            self._file_finished = None
-            raise
+            return exc
         self._monitor.start()
         self._refresh()
+        return None
 
     def request_discard(self) -> None:
         if (
@@ -2117,14 +2126,11 @@ class CommunicationPage(QWidget):
         self._request = requests[0]
         self._watch_pass = watch
         stop = self._watch_stop = Event() if watch else None
-        self._sequence += 1
-        self._completion = None
         self._state_key, self._detail = "comm_busy", ""
         if requests[0].kind is RequestKind.WRITE:
             self._write_state = "comm_write_busy"
             self._write_cause = ""
             self._write_end_code = None
-        future: Future[CommunicationResponse | _WatchOutcome] = Future()
         execute = self._execute
         guard = (
             self._reporting.validate_manual_request
@@ -2137,52 +2143,36 @@ class CommunicationPage(QWidget):
                 authorize(revision)
             return execute_manual(request, execute, guard, identity, revision)
 
-        def run() -> None:
-            # No widgets or page reference: all socket work/cleanup stays here.
-            try:
-                if not watch:
-                    future.set_result(execute_admitted(requests[0]))
-                    return
-                responses: list[CommunicationResponse] = []
-                for request in requests:
-                    if stop is not None and stop.is_set():
-                        break
-                    try:
-                        value = execute_admitted(request)
-                        if (
-                            value.request != request
-                            or value.values is None
-                            or len(value.values) != request.count
-                        ):
-                            raise RuntimeError("Invalid watch response")
-                        responses.append(value)
-                    except BaseException as exc:
-                        future.set_result(_WatchOutcome(tuple(responses), request, exc))
-                        return
-                future.set_result(
-                    _WatchOutcome(
-                        tuple(responses), interrupted=bool(stop and stop.is_set())
-                    )
-                )
-            except BaseException as exc:
-                future.set_exception(exc)
+        def work() -> CommunicationResponse | _WatchOutcome:
+            if stop is None:
+                return execute_admitted(requests[0])
+            responses: list[CommunicationResponse] = []
+            for request in requests:
+                if stop.is_set():
+                    break
+                try:
+                    value = execute_admitted(request)
+                    if (
+                        value.request != request
+                        or value.values is None
+                        or len(value.values) != request.count
+                    ):
+                        raise RuntimeError("Invalid watch response")
+                    responses.append(value)
+                except BaseException as exc:
+                    return _WatchOutcome(tuple(responses), request, exc)
+            return _WatchOutcome(tuple(responses), interrupted=stop.is_set())
 
-        self._delivery.watch(str(self._sequence), future)
-        self._thread = Thread(target=run, name="FinsCommunication", daemon=False)
-        try:
-            self._thread.start()
-        except RuntimeError as exc:
-            self._thread = None
+        error = self._start_worker(work, name="FinsCommunication")
+        if error is not None:
             self._request = None
             self._watch_pass = False
             self._watch_stop = None
-            self._error(exc, requests[0])
+            self._error(error, requests[0])
             if watch:
                 self._fail_watch()
             self._refresh()
             return False
-        self._monitor.start()
-        self._refresh()
         return True
 
     @Slot(str, object, object)

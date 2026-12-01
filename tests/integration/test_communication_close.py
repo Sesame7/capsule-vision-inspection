@@ -193,6 +193,39 @@ def test_close_save_failure_keeps_window_and_feedback(
         assert page.dirty and startup.data.communication.read_bytes() == old
 
 
+def test_failed_settings_worker_start_allows_diagnostic_read_and_close_retry(
+    settings_window: tuple[Startup, MainWindow],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    startup, window = settings_window
+    page = window.communication
+    page.web_panel.port.setValue(8766)
+
+    class Unstarted(Thread):
+        def start(self) -> None:
+            raise RuntimeError("settings worker could not start")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("capsule_vision.ui.communication_page.Thread", Unstarted)
+        choose(prompt(window), Button.Save)
+        assert not page.busy and page.dirty and not window.bridge.closing
+        assert "settings worker could not start" in page.preferences_status.toolTip()
+        assert save_outcomes(startup) == [] and not startup.data.communication.exists()
+
+    def read(request: CommunicationRequest) -> CommunicationResponse:
+        return CommunicationResponse(request, (17,), 1, datetime.now(UTC))
+
+    monkeypatch.setattr(page, "_execute", read)
+    assert page.dispatch(RequestKind.READ)
+    until(lambda: not page.busy)
+    assert page.last_read is not None and page.last_read.values == (17,)
+    assert window.isVisible() and not window.bridge.closing
+    choose(prompt(window), Button.Save)
+    until(lambda: not window.isVisible())
+    assert load_communication_preferences(startup.data.communication).web.port == 8766
+    assert save_outcomes(startup) == ["success"]
+
+
 @pytest.fixture
 def held_worker(monkeypatch: pytest.MonkeyPatch) -> tuple[Event, Event]:
     """Hold the worker after its Future notification and before actual thread exit."""
