@@ -559,6 +559,45 @@ def test_first_machine_save_uses_connected_dimensions_without_source_actions(
     )
 
 
+def test_first_layout_notification_rechecks_current_connection(
+    first_run: tuple[MainWindow, VisionPage, ApplicationData, list[Engine]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window, page, data, engines = first_run
+    owner = page.connection
+    assert owner is not None
+    page.set_source_mode("basler")
+    disconnected = owner.source_snapshot()
+    observed = replace(
+        disconnected,
+        state=ConnectionState.CONNECTED,
+        cameras=tuple(
+            ConnectedCamera(camera, str(i), 61, 20)
+            for i, camera in enumerate(page.draft.camera_ids, 1)
+        ),
+    )
+
+    def disconnect_after_initialization() -> None:
+        nonlocal observed
+        assert page.draft.complete
+        observed = disconnected
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "source_snapshot", lambda: observed)
+        window.editing.changed.connect(disconnect_after_initialization)
+        try:
+            page.refresh()
+        finally:
+            window.editing.changed.disconnect(disconnect_after_initialization)
+        assert page.draft.complete and page.draft.dirty and not data.machine.exists()
+        assert not page.draft.bounds and page.canvas.model.size is None
+        assert page.connection_status.text() == "0/6" and not page.capture.isEnabled()
+        assert (
+            page.buttons["save"].isEnabled() and page.source_modes["folder"].isEnabled()
+        )
+    assert not engines
+
+
 def test_empty_gui_import_create_recipe_and_folder_start_without_json_edits(
     first_run: tuple[MainWindow, VisionPage, ApplicationData, list[Engine]],
     tmp_path: Path,

@@ -32,6 +32,7 @@ from capsule_vision.application.basler import BaslerDevice
 from capsule_vision.application.basler_connection import (
     ConnectedCamera,
     ConnectionState,
+    SourceConnectionSnapshot,
 )
 from capsule_vision.application.composition import compose
 from capsule_vision.application.folder_replay import FolderSourceError, decode_image
@@ -1308,6 +1309,49 @@ def test_runtime_button_and_tooltip_share_each_frame_observation(
             workspace.refresh()
             assert button.isEnabled() is available
             assert button.toolTip() == text(tip, workspace.language)
+
+
+def test_camera_controls_share_connection_until_next_refresh_or_command(
+    camera_screen: tuple[MainWindow, VisionPage, ControlledEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, page, _ = camera_screen
+    owner, sources = page.connection, page.sources
+    assert owner is not None and sources is not None
+    page.set_source_mode("basler")
+    camera = page.camera
+    sources.set_serial(camera, "1001")
+    disconnected = owner.source_snapshot()
+    connected = replace(
+        disconnected,
+        state=ConnectionState.CONNECTED,
+        cameras=(ConnectedCamera(camera, "1001", 640, 580, "Test camera"),),
+    )
+    reads = 0
+
+    def observe() -> SourceConnectionSnapshot:
+        nonlocal reads
+        reads += 1
+        return connected if reads == 1 else disconnected
+
+    def unexpected_capture(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("A disconnected source received a preview request")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, "source_snapshot", observe)
+        patch.setattr(owner, "capture_image", unexpected_capture)
+        page.refresh()
+        card = page.camera_cards[camera]
+        assert reads == 1 and page.connection_status.text() == "1/6"
+        assert card.device.currentText() == "1001 · Test camera"
+        assert card.summary == "640×580" and page.canvas.model.size == (640, 580)
+        assert page.capture.isEnabled() and page.disconnect_source.isEnabled()
+        assert not card.device.isEnabled() and not page.coordinates["X"].isReadOnly()
+
+        page.capture.click()
+        assert not page.capture.isEnabled() and page.connection_status.text() == "0/6"
+        assert card.device.isEnabled() and card.summary == ""
+        assert camera not in page.draft.bounds
 
 
 def test_runtime_reference_eligibility_frozen_refresh_and_folder_restore(

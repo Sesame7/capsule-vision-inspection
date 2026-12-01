@@ -41,6 +41,7 @@ from capsule_vision.application.basler_connection import (
     CameraSnapshot,
     ConnectionState,
     SourceConnectionCommands,
+    SourceConnectionSnapshot,
 )
 from capsule_vision.application.editing import SavedVision, VisionSaveResult
 from capsule_vision.application.folder_replay import (
@@ -746,7 +747,7 @@ class VisionPage(QWidget):
             self._folder_paths.pop(CameraId("CAM6"), None)
             self._positions.pop(CameraId("CAM6"), None)
             self._reference_modes.pop(CameraId("CAM6"), None)
-            self._populate_devices()
+            self._populate_devices(self._connection_snapshot())
             self._sync_configured_camera()
             self._changed()
             self.refresh()
@@ -822,7 +823,6 @@ class VisionPage(QWidget):
     def set_language(self, language: Language) -> None:
         self.language = language
         self.refresh_theme()
-        self._populate_devices()
         self.loop.setToolTip(text("source_loop", language))
         self.fps.setAccessibleName(text("vision_fps", language))
         for button, key in (
@@ -897,13 +897,20 @@ class VisionPage(QWidget):
     def editable(self) -> bool:
         return (
             permits(self.editing.bridge.application, Role.ENGINEER)
-            and self._allowed()
-            and not self._preparing
+            and self._setup_available()
         )
+
+    def _setup_available(self) -> bool:
+        return self._allowed() and not self._preparing
 
     def source_editable(self) -> bool:
         return self.editable() and not (
             self.connection is not None and self.connection.source_snapshot().locked
+        )
+
+    def _connection_snapshot(self) -> SourceConnectionSnapshot | None:
+        return (
+            self.connection.source_snapshot() if self.connection is not None else None
         )
 
     def connection_operation(self, *, connect: bool) -> None:
@@ -913,8 +920,7 @@ class VisionPage(QWidget):
         if (
             connection is None
             or (actor is not None and not actor.permits(Role.OPERATOR))
-            or not self._allowed()
-            or self._preparing
+            or not self._setup_available()
         ):
             return
         self.cancel_capture()
@@ -1010,11 +1016,11 @@ class VisionPage(QWidget):
             self._report_error(
                 text("source_duplicate", self.language), "source_duplicate"
             )
-            self._populate_devices()
             self.refresh()
             return
         if serial and serial not in {d.serial for d in self._devices}:
-            self._populate_devices()  # Undiscovered saved values may be retained, not assigned elsewhere.
+            # Undiscovered saved values may be retained, not assigned elsewhere.
+            self._populate_devices(self._connection_snapshot())
             return
         try:
             self.sources.set_serial(camera, serial)
@@ -1022,7 +1028,7 @@ class VisionPage(QWidget):
             self._report_error(exc, "vision_validation_error")
             self.refresh()
             return
-        self._populate_devices()
+        self._populate_devices(self._connection_snapshot())
         if self.sources.definition.mode == "folder":
             self._changed()
             self.refresh()
@@ -1115,7 +1121,6 @@ class VisionPage(QWidget):
             else:
                 self._devices = tuple(d for d in rows if isinstance(d, BaslerDevice))
                 self._error = ""
-            self._populate_devices()
             self.refresh()
 
         app = self.editing.bridge.application
@@ -1129,9 +1134,8 @@ class VisionPage(QWidget):
             completed(None, RuntimeError(text("preparing", self.language)))
         self.refresh()
 
-    def _populate_devices(self) -> None:
+    def _populate_devices(self, snapshot: SourceConnectionSnapshot | None) -> None:
         devices = {d.serial: d.model for d in self._devices}
-        snapshot = self.connection.source_snapshot() if self.connection else None
         connected = (
             {row.camera_id: row for row in snapshot.cameras}
             if snapshot is not None and snapshot.state is ConnectionState.CONNECTED
@@ -1222,16 +1226,22 @@ class VisionPage(QWidget):
         return True
 
     def _can_capture(self) -> bool:
+        return (
+            permits(self.editing.bridge.application, Role.OPERATOR)
+            and self._setup_available()
+            and not self._reading
+            and self._preview_source_ready(self._connection_snapshot())
+        )
+
+    def _preview_source_ready(
+        self, connection: SourceConnectionSnapshot | None
+    ) -> bool:
         app = self.editing.bridge.application
         return (
-            permits(app, Role.OPERATOR)
-            and self._allowed()
-            and not self._preparing
-            and not self._reading
-            and self.sources is not None
+            self.sources is not None
             and self.sources.definition.mode == "basler"
-            and self.connection is not None
-            and self.connection.source_snapshot().state is ConnectionState.CONNECTED
+            and connection is not None
+            and connection.state is ConnectionState.CONNECTED
             and (
                 self._preview_admission is None
                 or self._preview_admission
@@ -1366,7 +1376,9 @@ class VisionPage(QWidget):
         self.draft.bounds.pop(self.camera, None)
         if self.canvas.model.size is not None:
             self.draft.bounds[self.camera] = self.canvas.model.size
-        self._connection_bounds()
+        connection = self._connection_snapshot()
+        if connection is not None:
+            self._connection_bounds(connection, editable=self.editable())
         self.select_roi(self.selected_index)
         if frame is not None:
             try:
@@ -1602,11 +1614,27 @@ class VisionPage(QWidget):
 
     def refresh(self) -> None:
         colors = theme_colors(self)
-        can_capture = self._can_capture()
-        if self._capture_future is not None and not can_capture:
-            self._cancel_capture()
-            can_capture = self._can_capture()
-        self._connection_bounds()
+        while True:
+            connection = self._connection_snapshot()
+            identity = self.editing.bridge.application.identity
+            actor = identity.snapshot() if identity is not None else None
+            operator = actor is None or actor.permits(Role.OPERATOR)
+            engineer = actor is None or actor.permits(Role.ENGINEER)
+            available = self._setup_available()
+            editable = engineer and available
+            can_operate = operator and available
+            viewing = not self._reading and not self._preparing
+            can_capture = (
+                can_operate and viewing and self._preview_source_ready(connection)
+            )
+            # Cancellation and first-use initialization can notify other owners inline.
+            if self._capture_future is not None and not can_capture:
+                self._cancel_capture()
+                continue
+            if not self._connection_bounds(connection, editable=editable):
+                break
+        sources_unlocked = editable and (connection is None or not connection.locked)
+        source_editable = self.sources is not None and sources_unlocked
         self.canvas.rois = self.draft.rois(self.camera)
         if self.frame is None:
             size = self.draft.bounds.get(self.camera)
@@ -1615,9 +1643,8 @@ class VisionPage(QWidget):
             self.canvas.rois[self.selected_index].rect if self.canvas.rois else None
         )
         geometry_ready = bool(self.canvas.rois)
-        self.canvas.model.editable = (
-            self.editable() and self.frame is not None and geometry_ready
-        )
+        roi_editable = editable and geometry_ready
+        self.canvas.model.editable = roi_editable and self.frame is not None
         if not self.canvas.model.can_drag:
             self.canvas.cancel_roi_drag()
         channels = tuple(f"CH{row.channel_id:02d}" for row in self.canvas.rois)
@@ -1630,17 +1657,23 @@ class VisionPage(QWidget):
         self.channel.setCurrentIndex(self.selected_index)
         self.channel.setEnabled(not self._preparing and geometry_ready)
         for line in self.coordinates.values():
-            line.setReadOnly(not self.editable() or not geometry_ready)
+            line.setReadOnly(not roi_editable)
         for key in ("roi_common", "roi_distribute", "roi_set_rect"):
-            self.buttons[key].setEnabled(self.editable() and geometry_ready)
+            self.buttons[key].setEnabled(roi_editable)
         self.source_cards.setEnabled(not self._preparing)
         for mode, button in self.source_modes.items():
             button.setChecked(
                 self.sources is not None and self.sources.definition.mode == mode
             )
-            button.setEnabled(self.sources is not None and self.source_editable())
-        self._refresh_source_cards()
-        viewing = not self._reading and not self._preparing
+            button.setEnabled(source_editable)
+        self._refresh_source_cards(
+            connection,
+            operator=operator,
+            can_operate=can_operate,
+            engineer=engineer,
+            source_editable=source_editable,
+            can_configure=sources_unlocked and not self.session.cli_sources,
+        )
         paths = self._folder_paths.get(self.camera, ())
         index = self._positions.get(self.camera, 0)
         runtime_available = self._runtime_frame() is not None
@@ -1658,7 +1691,7 @@ class VisionPage(QWidget):
         folder_mode = (
             self.sources is not None and self.sources.definition.mode == "folder"
         )
-        self.capture.setVisible(not folder_mode and self.connection is not None)
+        self.capture.setVisible(not folder_mode and connection is not None)
         previewing = self._capture_future is not None
         self.capture.setEnabled(can_capture)
         self.capture.setChecked(previewing)
@@ -1669,9 +1702,7 @@ class VisionPage(QWidget):
         )
         self.capture.setAccessibleName(caption)
         self.capture.setToolTip(
-            caption
-            if permits(self.editing.bridge.application, Role.OPERATOR)
-            else text("permission_operator", self.language)
+            caption if operator else text("permission_operator", self.language)
         )
         self.buttons["reference_previous"].setEnabled(
             viewing and folder_mode and index > 0
@@ -1682,17 +1713,12 @@ class VisionPage(QWidget):
         self.buttons["roi_refresh"].setEnabled(
             viewing and reference_mode in ("folder", "runtime")
         )
-        self.buttons["save"].setEnabled(self.editable() and self._has_save_work())
+        self.buttons["save"].setEnabled(editable and self._has_save_work())
         self.buttons["save"].setToolTip(
-            text(
-                "save"
-                if permits(self.editing.bridge.application, Role.ENGINEER)
-                else "permission_engineer",
-                self.language,
-            )
+            text("save" if engineer else "permission_engineer", self.language)
         )
-        self.buttons["vision_discard"].setEnabled(self._can_discard())
-        source_editable = self.sources is not None and self.source_editable()
+        dirty = self.vision_dirty
+        self.buttons["vision_discard"].setEnabled(self._can_discard(editable, dirty))
         for key in ("reference_previous", "reference_next"):
             self.buttons[key].setVisible(folder_mode)
         self.discover.setVisible(self.sources is not None and not folder_mode)
@@ -1701,18 +1727,12 @@ class VisionPage(QWidget):
             text("source_discovering", self.language)
             if self._discovering
             else text(
-                "source_discover"
-                if permits(self.editing.bridge.application, Role.ENGINEER)
-                else "permission_engineer",
+                "source_discover" if engineer else "permission_engineer",
                 self.language,
             )
         )
-        self.playback_options.setVisible(self.sources is not None and folder_mode)
-        folder_options = (
-            source_editable
-            and self.sources is not None
-            and self.sources.definition.mode == "folder"
-        )
+        self.playback_options.setVisible(folder_mode)
+        folder_options = source_editable and folder_mode
         self.loop.setEnabled(folder_options)
         self.playback_options.setEnabled(folder_options)
         self.fps.setEnabled(folder_options)
@@ -1744,7 +1764,7 @@ class VisionPage(QWidget):
             else "vision_error"
             if self._save_issue is not None
             else "unsaved"
-            if self.vision_dirty
+            if dirty
             else "UNCONFIGURED"
             if not self.draft.persisted
             or (self.sources is not None and not self.sources.persisted)
@@ -1900,7 +1920,7 @@ class VisionPage(QWidget):
         self.geometry_toolbar.sync_metrics()
         self._reflow_timer.start(0)
         self.canvas.update()
-        feedback = self.feedback
+        feedback = self._feedback_for(connection)
         if feedback != self._last_feedback:
             self._last_feedback = feedback
             self.feedback_changed.emit()
@@ -1908,6 +1928,11 @@ class VisionPage(QWidget):
     @property
     def feedback(self) -> tuple[str, str] | None:
         """Page-scoped error evidence for the existing global status presenter."""
+        return self._feedback_for()
+
+    def _feedback_for(
+        self, connection: SourceConnectionSnapshot | None = None
+    ) -> tuple[str, str] | None:
         if self._error:
             return (
                 self._error_key,
@@ -1917,10 +1942,10 @@ class VisionPage(QWidget):
             return self._save_feedback()
         if self._bounds_issue:
             return "roi_geometry_error", self._bounds_issue
-        if self.connection is not None:
-            snapshot = self.connection.source_snapshot()
-            if snapshot.state is ConnectionState.FAULT:
-                return "source_connection_error", snapshot.error
+        if connection is None and self.connection is not None:
+            connection = self.connection.source_snapshot()
+        if connection is not None and connection.state is ConnectionState.FAULT:
+            return "source_connection_error", connection.error
         return None
 
     def _save_feedback(self) -> tuple[str, str] | None:
@@ -1943,17 +1968,17 @@ class VisionPage(QWidget):
             or (self.sources is not None and self.sources.needs_save)
         )
 
-    def _can_discard(self) -> bool:
+    def _can_discard(self, editable: bool, dirty: bool) -> bool:
         return (
-            self.editable()
-            and self.vision_dirty
+            editable
+            and dirty
             and self.draft.path is not None
             and self._decision is None
             and self._capture_future is None
         )
 
     def request_discard(self) -> None:
-        if not self._can_discard():
+        if not self._can_discard(self.editable(), self.vision_dirty):
             return
         dialog = QMessageBox(self)
         dialog.setWindowTitle(text("vision_discard", self.language))
@@ -2062,13 +2087,12 @@ class VisionPage(QWidget):
                     self._reference_modes[self.camera] = (
                         "import"  # Keep frozen pixels/provenance, not a stale Folder-list association.
                     )
-            self._populate_devices()
+            self._populate_devices(self._connection_snapshot())
             self._sync_configured_camera()
             self._fps_invalid = False
             self._save_issue = None
             self._error = ""
             self._selector_key = None
-            self._populate_devices()
             self.sync_size()
             scale, pan = self.canvas.model.scale, self.canvas.model.pan
             self._changed()
@@ -2085,16 +2109,24 @@ class VisionPage(QWidget):
             )
         self.refresh()
 
-    def _refresh_source_cards(self) -> None:
-        connection = self.connection.source_snapshot() if self.connection else None
+    def _refresh_source_cards(
+        self,
+        connection: SourceConnectionSnapshot | None,
+        *,
+        operator: bool,
+        can_operate: bool,
+        engineer: bool,
+        source_editable: bool,
+        can_configure: bool,
+    ) -> None:
         actual = (
             {row.camera_id: row for row in connection.cameras} if connection else {}
         )
         colors = theme_colors(self)
+        basler_mode = (
+            self.sources is not None and self.sources.definition.mode == "basler"
+        )
         if connection is not None:
-            basler_mode = (
-                self.sources is not None and self.sources.definition.mode == "basler"
-            )
             for widget in (
                 self.connection_status,
                 self.connect_source,
@@ -2108,7 +2140,6 @@ class VisionPage(QWidget):
             self.connection_status.setAccessibleName(
                 state_text + f" · {count}/{len(self.draft.camera_ids)}"
             )
-            operator = permits(self.editing.bridge.application, Role.OPERATOR)
             source_saved = self.sources is not None and not self.sources.dirty
             self.connect_source.setToolTip(
                 text(
@@ -2127,29 +2158,18 @@ class VisionPage(QWidget):
                 )
             )
             self.connect_source.setEnabled(
-                operator
-                and self._allowed()
-                and not self._preparing
-                and not connection.locked
-                and basler_mode
-                and source_saved
+                can_operate and not connection.locked and basler_mode and source_saved
             )
-            self.disconnect_source.setEnabled(
-                operator
-                and self._allowed()
-                and not self._preparing
-                and connection.locked
-            )
-        self._populate_devices()
+            self.disconnect_source.setEnabled(can_operate and connection.locked)
+        self._populate_devices(connection)
+        folder_enabled = source_editable or not engineer
         for camera, card in self.camera_cards.items():
             card.title = str(camera).removeprefix("CAM")
             name = text("camera_number", self.language).format(number=card.title)
             configured = camera in self.draft.camera_ids
             card.setCheckable(configured)
             card.configuration.setVisible(camera == "CAM6" and self.sources is not None)
-            card.configuration.setEnabled(
-                self.source_editable() and not self.session.cli_sources
-            )
+            card.configuration.setEnabled(can_configure)
             card.configuration.setIcon(
                 image_icon("minus" if configured else "plus", colors.primary)
             )
@@ -2175,18 +2195,21 @@ class VisionPage(QWidget):
                 card.detail = text("simulation", self.language)
             else:
                 source = self.sources.definition.camera(camera)
-                basler = self.sources.definition.mode == "basler"
                 card.detail = (
-                    source.basler_serial if basler else source.folder
+                    source.basler_serial if basler_mode else source.folder
                 ) or text("source_unconfigured", self.language)
-                if basler:
+                if basler_mode and connection is not None:
                     row = actual.get(camera)
-                    matched = row is not None and row.serial == source.basler_serial
-                    if connection is not None:
+                    if (
+                        connection.state is ConnectionState.CONNECTED
+                        and row is not None
+                        and row.serial == source.basler_serial
+                    ):
+                        card.status_color = colors.ok
+                        card.summary = f"{row.width}×{row.height}"
+                    else:
                         card.status_color = (
-                            colors.ok
-                            if connection.state is ConnectionState.CONNECTED and matched
-                            else colors.warning
+                            colors.warning
                             if connection.state
                             in (
                                 ConnectionState.FAULT,
@@ -2195,24 +2218,15 @@ class VisionPage(QWidget):
                             )
                             else colors.secondary
                         )
-                        if (
-                            connection.state is ConnectionState.CONNECTED
-                            and row is not None
-                            and matched
-                        ):
-                            card.summary = f"{row.width}×{row.height}"
                 if card.folder.text() != source.folder:
                     card.folder.setText(source.folder)
                 card.device.setCurrentIndex(card.device.findData(source.basler_serial))
-                card.serial_row.setVisible(basler)
-                card.folder_row.setVisible(not basler)
-            allowed = self.sources is not None and self.source_editable()
-            card.folder.setEnabled(
-                allowed or not permits(self.editing.bridge.application, Role.ENGINEER)
-            )
-            card.folder.setReadOnly(not allowed)
-            card.device.setEnabled(allowed)
-            card.browse.setEnabled(allowed)
+                card.serial_row.setVisible(basler_mode)
+                card.folder_row.setVisible(not basler_mode)
+            card.folder.setEnabled(folder_enabled)
+            card.folder.setReadOnly(not source_editable)
+            card.device.setEnabled(source_editable)
+            card.browse.setEnabled(source_editable)
             card.folder.setPlaceholderText(text("source_folder_status", self.language))
             card.folder.setAccessibleName(
                 f"{camera} · {text('source_folder', self.language)}"
@@ -2232,13 +2246,14 @@ class VisionPage(QWidget):
             card.setAccessibleName(f"{name} · {camera}")
             card.update()
 
-    def _connection_bounds(self) -> None:
+    def _connection_bounds(
+        self, snapshot: SourceConnectionSnapshot | None, *, editable: bool
+    ) -> bool:
         initialized = False
-        if self.connection is not None:
-            snapshot = self.connection.source_snapshot()
+        if snapshot is not None:
             if snapshot.state is ConnectionState.CONNECTED:
                 for row in snapshot.cameras:
-                    if row.camera_id not in self._hardware_bounds and self.editable():
+                    if row.camera_id not in self._hardware_bounds and editable:
                         try:
                             initialized |= self.draft.initialize(
                                 row.camera_id, row.width, row.height
@@ -2261,6 +2276,7 @@ class VisionPage(QWidget):
         if initialized:
             self.sync_size(keep_input=True)
             self._changed()
+        return initialized
 
     def operation(self, action: Callable[[], None]) -> bool:
         if not self.editable():
