@@ -1,8 +1,8 @@
 """Localized production shell; application snapshots are authoritative."""
 
 from collections.abc import Callable
-from html import escape
 from math import ceil
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
     QEvent,
@@ -39,7 +39,6 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QStylePainter,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -107,10 +106,14 @@ from .style import (
     camera_icon,
     indicator_icon,
     production_icon,
+    set_status_tooltip,
     shell_icon,
     theme_colors,
 )
 from .vision_page import VisionPage
+
+if TYPE_CHECKING:
+    from capsule_vision.application.startup import StartupIssue
 
 _START_WAIT_HINTS = (
     "preparing",
@@ -120,14 +123,6 @@ _START_WAIT_HINTS = (
     "source_connecting",
     "source_disconnecting",
 )
-
-
-def _set_status_tooltip(label: QLabel, tooltip: str) -> None:
-    previous = label.toolTip()
-    if tooltip != previous:
-        if previous and QToolTip.text() == previous:
-            QToolTip.hideText()
-        label.setToolTip(tooltip)
 
 
 class PlayerButton(QPushButton):
@@ -181,9 +176,7 @@ class MainWindow(QMainWindow):
         label_reader: ModelLabelReader | None = None,
         recipe_editor: RecipeEditorSession | None = None,
         layout: InspectionLayout | None = None,
-        configuration_issue: str = "",
-        configuration_messages: tuple[str, ...] = (),
-        configuration_notices: tuple[tuple[str, str], ...] = (),
+        startup_notices: tuple[StartupIssue, ...] = (),
     ) -> None:
         super().__init__()
         snapshot = bridge.snapshot
@@ -213,10 +206,7 @@ class MainWindow(QMainWindow):
         self._last_service_issues: tuple[tuple[str, str], ...] = ()
         self._operation_presentation: tuple[object, ...] | None = None
         self._displayed_actions: dict[str, str | None] = {}
-        self.configuration_issue = configuration_issue
-        self.configuration_messages = configuration_messages
-        self._configuration_notices = configuration_notices
-        self._operational_message = ""
+        self._startup_notices = startup_notices
         self._event_text = ""
         self.snapshot = snapshot
         self._frames: dict[CameraId, DisplayFrame] = {}
@@ -417,13 +407,13 @@ class MainWindow(QMainWindow):
         self.vision_page = QWidget()
         self._vision_layout = QVBoxLayout(self.vision_page)
         self._vision_layout.setContentsMargins(0, 0, 0, 0)
-        recipe_messages, recipe_details = self._recipe_configuration_feedback()
         self.recipe_page = RecipePage(
             bridge,
             self.editing,
             label_reader=label_reader,
-            configuration_messages=recipe_messages,
-            configuration_details=recipe_details,
+            startup_feedback=lambda language: self._startup_feedback(
+                language, exclude="startup_communication"
+            ),
         )
         self.production_recipes = ProductionRecipes(self.editing)
         identity_row.addWidget(
@@ -1056,60 +1046,45 @@ class MainWindow(QMainWindow):
     def _recipe_applied(self, prepared: object) -> None:
         if not isinstance(prepared, PreparedConfiguration):
             return
-        # Preparation does not verify acquisition, app.json or Communication settings.
-        self._retain_configuration_feedback(
-            (
-                "startup_source_unavailable",
-                "startup_language",
-                "startup_preferences",
-                "startup_communication",
-            )
+        # Preparation verifies the selected dependency chain. Other catalog
+        # entries, acquisition and independent settings have their own evidence.
+        self._resolve_startup_notices(
+            "camera_setup",
+            "startup_machine",
+            "startup_sources",
+            "startup_models",
+            "startup_recipes",
+            "startup_recipe_identity",
+            "startup_artifact",
+            "startup_configuration",
+            blocking_only=True,
         )
         self._render()
 
-    def _recipe_configuration_feedback(self) -> tuple[tuple[str, ...], str]:
-        messages = tuple(
-            key for key in self.configuration_messages if key != "startup_communication"
+    def _startup_feedback(
+        self, language: Language, *, exclude: str | None = None
+    ) -> tuple[str, str]:
+        notices = [notice for notice in self._startup_notices if notice.key != exclude]
+        keys = dict.fromkeys(notice.key for notice in notices)
+        return (
+            " · ".join(text(key, language) for key in keys),
+            "\n".join(notice.detail for notice in notices),
         )
-        # Structured startup notices retain relevant setup details without leaking
-        # an unrelated Communication error into Recipe's local Save feedback.
-        details = (
-            self.configuration_issue
-            if messages == self.configuration_messages
-            else "\n".join(
-                detail for key, detail in self._configuration_notices if key in messages
-            )
-        )
-        return messages, details
 
-    def _retain_configuration_feedback(self, keys: tuple[str, ...]) -> None:
-        self.configuration_messages = tuple(
-            key for key in self.configuration_messages if key in keys
+    def _resolve_startup_notices(self, *keys: str, blocking_only: bool = False) -> None:
+        unresolved = tuple(
+            notice
+            for notice in self._startup_notices
+            if notice.key not in keys or (blocking_only and not notice.blocking)
         )
-        if self._configuration_notices:
-            self.configuration_issue = "\n".join(
-                detail
-                for key, detail in self._configuration_notices
-                if key in self.configuration_messages
-            )
-        elif not self.configuration_messages:
-            self.configuration_issue = ""
-        (
-            self.recipe_page.configuration_messages,
-            self.recipe_page.configuration_details,
-        ) = self._recipe_configuration_feedback()
-        self.recipe_page.refresh_state()
+        if unresolved != self._startup_notices:
+            self._startup_notices = unresolved
+            self.recipe_page.refresh_state()
 
     @Slot()
     def _communication_validated(self) -> None:
         self._command_issues.pop("communication_save", None)
-        self._retain_configuration_feedback(
-            tuple(
-                key
-                for key in self.configuration_messages
-                if key != "startup_communication"
-            )
-        )
+        self._resolve_startup_notices("startup_communication")
         self._render()
 
     @Slot(bool, bool)
@@ -1129,15 +1104,14 @@ class MainWindow(QMainWindow):
             )
             self.bridge.refresh()
         if (
-            session is not None
+            (machine or sources)
+            and session is not None
             and session.machine_editor.persisted
             and session.camera_sources is not None
             and session.camera_sources.persisted
         ):
             cleared.add("camera_setup")
-        self._retain_configuration_feedback(
-            tuple(k for k in self.configuration_messages if k not in cleared)
-        )
+        self._resolve_startup_notices(*cleared)
         self._render()
 
     @Slot()
@@ -1204,13 +1178,7 @@ class MainWindow(QMainWindow):
                 self._source_issue = None
                 self._command_issues.pop("source_step", None)
             if started:
-                self._retain_configuration_feedback(
-                    tuple(
-                        k
-                        for k in self.configuration_messages
-                        if k != "startup_source_unavailable"
-                    )
-                )
+                self._resolve_startup_notices("startup_source_unavailable")
             self.snapshot = snapshot
             if self.communication.reporting_panel is not None:
                 self.communication.reporting_panel.update_state(snapshot.state)
@@ -1292,13 +1260,7 @@ class MainWindow(QMainWindow):
         self._command_issues.pop(command, None)
         if command == "preferences":
             self._preferences_detail = ""
-            self._retain_configuration_feedback(
-                tuple(
-                    k
-                    for k in self.configuration_messages
-                    if k not in {"startup_language", "startup_preferences"}
-                )
-            )
+            self._resolve_startup_notices("startup_language", "startup_preferences")
         self._render()
 
     def _render_cards(self) -> None:
@@ -1597,30 +1559,12 @@ class MainWindow(QMainWindow):
             detail = "\n".join(filter(None, (detail, self._preferences_detail)))
         # Expected first-run setup stays on Production; genuine saved-file
         # issues remain available alongside the owning page's feedback.
-        configuration_messages = tuple(
-            key
-            for key in self.configuration_messages
-            if key != "camera_setup" or page == 0
+        configuration_message, configuration_issue = self._startup_feedback(
+            language, exclude="camera_setup" if page != 0 else None
         )
-        configuration_issue = (
-            self.configuration_issue
-            if configuration_messages == self.configuration_messages
-            else "\n".join(
-                detail
-                for key, detail in self._configuration_notices
-                if key in configuration_messages
-            )
-        )
-        configuration_message = ""
-        if configuration_issue:
-            configuration_message = (
-                " · ".join(text(key, language) for key in configuration_messages)
-                if configuration_messages
-                else text("configure_first", language)
-            )
-            if not (warning or fault or self._closing):
-                message, detail = configuration_message, configuration_issue
-                warning = True
+        if configuration_message and not (warning or fault or self._closing):
+            message, detail = configuration_message, configuration_issue
+            warning = True
         workspace = self.vision_workspace
         vision_feedback = (
             workspace.feedback if workspace is not None and page == 4 else None
@@ -1649,16 +1593,6 @@ class MainWindow(QMainWindow):
             key, detail = self.records_export.feedback
             message = text(key, language)
             warning = key not in ("report_writing", "report_saved", "report_cancelled")
-        self._operational_message = message or reselection_help
-        cache_caption = ""
-        if (
-            page == 1
-            and not (self._operational_message or warning or fault or self._closing)
-            and (cache_detail := self.recipe_page.cache_failure_details()) is not None
-        ):
-            cache_caption = text("cache_failed", language)
-            message, detail = cache_detail or cache_caption, cache_detail
-            warning = True
         self._event_text = message
         reset_help = (
             text("fault_reset_available", language)
@@ -1693,12 +1627,9 @@ class MainWindow(QMainWindow):
             )
             if part
         )
-        announcement = cache_caption or self._operational_message
+        announcement = message or reselection_help
         tooltip = "\n".join(part for part in (announcement, description) if part)
-        if cache_caption and detail:
-            # Qt auto-detects rich tooltips. Escape the exception so it renders literally.
-            tooltip = f"<span style='white-space: pre-wrap'>{escape(tooltip)}</span>"
-        _set_status_tooltip(self.event_label, tooltip)
+        set_status_tooltip(self.event_label, tooltip)
         self.event_label.setAccessibleName(announcement)
         self.event_label.setAccessibleDescription(description)
         self.state_label.setToolTip("")
@@ -1707,7 +1638,7 @@ class MainWindow(QMainWindow):
         )
         self.event_icon.setVisible(bool(message))
         self.event_icon.setToolTip("")
-        self.event_icon.setAccessibleName(cache_caption or message)
+        self.event_icon.setAccessibleName(message)
         if message:
             in_progress = self._closing or any(
                 message == text(hint, language) for hint in _START_WAIT_HINTS
@@ -1802,7 +1733,7 @@ class MainWindow(QMainWindow):
             and not self._closing
         )
         state_tip = self.state_label.accessibleName() if compact_fault else ""
-        _set_status_tooltip(bar.state_icon, state_tip)
+        set_status_tooltip(bar.state_icon, state_tip)
         requires_preparation = (
             state is ApplicationState.READY
             and self.snapshot.candidate_requires_preparation
@@ -1829,7 +1760,9 @@ class MainWindow(QMainWindow):
             and self.snapshot.state
             in (ApplicationState.READY, ApplicationState.RUNNING)
             and not (
-                self._closing or self._operational_message or self.snapshot.last_issue
+                self._closing
+                or self.event_label.accessibleName()
+                or self.snapshot.last_issue
             )
         ):
             if sources.mode == "folder":

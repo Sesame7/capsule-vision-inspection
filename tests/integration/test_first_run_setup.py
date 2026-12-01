@@ -242,7 +242,9 @@ def test_empty_vision_sources_save_independently_and_cam6_is_a_placeholder(
     assert workspace.buttons["save"].text() == text("save", window.language)
     assert "save_apply" not in workspace.buttons
     assert workspace.buttons["save"].toolTip() == text("save", window.language)
-    assert "camera_setup" in window.configuration_messages
+    setup_caption = text("camera_setup", window.language)
+    assert setup_caption in window.recipe_page.status.text()
+    assert setup_caption not in window.event_label.accessibleName()
     workspace.buttons["save"].click()
     until(lambda: not window.recipe_page.busy)
     assert json.loads(data.sources.read_text(encoding="utf-8")) == {
@@ -254,6 +256,7 @@ def test_empty_vision_sources_save_independently_and_cam6_is_a_placeholder(
         and not data.models.exists()
     )
     assert workspace.sources.persisted and not workspace.sources.dirty
+    assert setup_caption in window.recipe_page.status.text()
     assert not workspace.buttons["save"].isEnabled()
     assert window.bridge.application.snapshot().state is ApplicationState.UNCONFIGURED
     assert window.bridge.application.snapshot().counters == ProductionCounters()
@@ -351,7 +354,7 @@ def test_setup_apply_and_start_keep_the_same_owners(
     workspace.buttons["save"].click()
     until(lambda: not window.recipe_page.busy)
     assert data.machine.is_file() and data.sources.is_file()
-    assert "camera_setup" not in window.configuration_messages
+    assert text("camera_setup", window.language) not in window.recipe_page.status.text()
     assert not workspace.vision_dirty and not engines
     assert (
         load_machine_layout(data.machine).layout.camera_ids

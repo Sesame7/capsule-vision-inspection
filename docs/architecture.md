@@ -1609,12 +1609,22 @@ higher-priority feedback. Reporting and Web issues update independently of
 Application state. When a higher-priority message clears, the strip immediately
 shows the next applicable message, if any. Routine preparation does not hide
 these issues.
+
+The shell retains unresolved startup notices in the order reported. The strip
+and Recipe each show the applicable localized captions once and preserve every
+corresponding detail in order. The strip includes first-use camera setup
+guidance on Inspect. Recipe leaves Communication recovery to Connections and
+the strip. A notice clears when its owning operation confirms resolution.
+
 On Inspect, the player header names the Application fault and the status strip
 keeps the fault icon in its reserved slot. Other pages show the state caption
 beside that icon. The feedback area names the observed failure, such as
 **Startup failed** or **Cleanup failed**. Its tooltip and accessible description
 retain the exception type and point to Reset only when the current user can
 perform it and the owner permits recovery.
+Recipe presents a matching Model cache preparation failure beside the selected
+Model. A cleanup failure that puts the Application in FAULT also appears in the
+global strip.
 Start availability and its localized tooltip and accessibility guidance use the
 Application's current blocker. The existing Production feedback strip can show
 the reason while stopped, with operational errors retaining priority. Qt also

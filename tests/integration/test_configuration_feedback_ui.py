@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
+from tests.integration.test_camera_setup import confirm_vision_discard
+from tests.integration.test_configuration_revisions_ui import refuse
 from tests.support.configuration import communication_document
 from tests.support.qt import close_window, ensure_test_fonts, until
 from tests.support.recipe_ui import edit, select_production_recipe
@@ -85,7 +87,6 @@ def test_recipe_save_feedback_is_independent_of_communication(
         assert snapshot.counters == ProductionCounters()
         assert snapshot.state is ApplicationState.READY
         if startup.communication_error:
-            assert "startup_communication" in window.configuration_messages
             assert startup.communication_error in window.event_label.toolTip()
             assert window.event_label.isVisible() and window.event_label.text()
             assert text("startup_communication", language) in (
@@ -95,7 +96,10 @@ def test_recipe_save_feedback_is_independent_of_communication(
                 window.communication.preferences_status.toolTip()
             )
         else:
-            assert "startup_communication" not in window.configuration_messages
+            assert (
+                text("startup_communication", language)
+                not in window.event_label.accessibleName()
+            )
 
 
 @pytest.mark.parametrize("succeeds", (True, False))
@@ -128,7 +132,6 @@ def test_recipe_preparation_cannot_resolve_communication_warning(
                 in window.event_label.accessibleDescription()
             )
         window.navigate(1)
-        assert "startup_communication" in window.configuration_messages
         assert startup.communication_error in window.event_label.toolTip()
         assert startup.communication_error not in window.recipe_page.status.toolTip()
         assert text("startup_communication", window.language) not in (
@@ -151,10 +154,8 @@ def test_validated_communication_resolution_updates_only_its_warning(
         window,
     ):
         page = window.communication
-        other_messages = tuple(
-            key
-            for key in window.configuration_messages
-            if key != "startup_communication"
+        other_notices = tuple(
+            notice for notice in startup.issues if notice.key != "startup_communication"
         )
         window.navigate(2)
         assert startup.communication_error in window.event_label.toolTip()
@@ -174,24 +175,126 @@ def test_validated_communication_resolution_updates_only_its_warning(
             startup.communication
         )
         # No timer, page change, new window or Recipe preparation is needed.
-        assert window.configuration_messages == other_messages
+        assert window.event_label.accessibleDescription() == "\n".join(
+            notice.detail for notice in other_notices
+        )
         assert startup.communication_error not in window.event_label.toolTip()
         assert not page.preferences_status.toolTip()
         if source_error:
-            assert "startup_sources" in other_messages
+            assert (
+                text("startup_sources", window.language)
+                in window.event_label.accessibleName()
+            )
             assert str(startup.data.sources) in window.event_label.toolTip()
             assert str(startup.data.sources) in window.recipe_page.status.toolTip()
         else:
-            assert not window.configuration_issue
             assert not window.event_label.toolTip()
         window.set_language("zh")
-        assert "startup_communication" not in window.configuration_messages
+        assert (
+            text("startup_communication", "zh")
+            not in window.event_label.accessibleName()
+        )
         assert startup.communication_error not in window.event_label.toolTip()
+
+
+def test_repeated_catalog_notices_keep_order_and_details_after_other_resolutions(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    data = saved_data(tmp_path)
+    for name in ("first", "second"):
+        (data.recipes / f"{name}.json").write_text("{", encoding="utf-8")
+    data.communication.write_text(INVALID_DOCUMENTS[0], encoding="utf-8")
+    startup = authenticated_startup(data)
+    delivery = FutureDelivery()
+    window = create_window(startup, delivery)
+    try:
+        window.navigate(1)
+        window.set_language("zh")
+        first, second, comm = startup.issues
+        assert (
+            first.key == second.key == "startup_recipes"
+            and first.detail != second.detail
+        )
+        recipe_caption = text(first.key, window.language)
+        footer, status = window.event_label, window.recipe_page.status
+        assert (
+            footer.accessibleName()
+            == f"{recipe_caption} · {text(comm.key, window.language)}"
+        )
+        assert footer.accessibleDescription().splitlines() == [
+            first.detail,
+            second.detail,
+            comm.detail,
+        ]
+        assert status.text() == recipe_caption
+        assert status.accessibleDescription().startswith(
+            f"{first.detail}\n{second.detail}"
+        )
+        assert comm.detail not in status.toolTip()
+
+        select_production_recipe(window)
+        until(lambda: not window.editing.busy)
+        window.communication.persist_settings()
+        until(lambda: not window.communication.busy)
+        assert footer.accessibleName() == recipe_caption
+        assert footer.accessibleDescription().splitlines() == [
+            first.detail,
+            second.detail,
+        ]
+    finally:
+        close_window(window)
+        delivery.detach()
+
+
+def test_partial_vision_save_clears_only_the_confirmed_startup_notice(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    data = saved_data(tmp_path)
+    data.machine.unlink()  # This fixture still needs its first camera layout.
+    data.sources.write_text('{"cameras":{}}', encoding="utf-8")
+    startup = authenticated_startup(data)
+    delivery = FutureDelivery()
+    window = create_window(startup, delivery)
+    try:
+        machine, sources = startup.issues
+        assert (machine.key, sources.key) == ("camera_setup", "startup_sources")
+        window.show()
+        window.navigate(4)
+        page = window.vision_workspace
+        assert page is not None
+        until(lambda: not window.editing.busy)
+        # Repair the isolated source file and reload it through Cameras.
+        data.sources.write_text("{}", encoding="utf-8")
+        page.loop.click()
+        confirm_vision_discard(page)
+        until(lambda: not window.editing.busy)
+        assert sources.detail in window.recipe_page.status.toolTip()
+        page.loop.click()
+        page.save_setup()
+        until(lambda: not window.editing.busy)
+        assert page.sources and page.sources.persisted and not page.draft.persisted
+        assert window.recipe_page.status.toolTip() == machine.detail
+        window.navigate(0)
+        assert machine.detail in window.event_label.accessibleDescription()
+        assert sources.detail not in window.event_label.accessibleDescription()
+    finally:
+        assert startup.editor and startup.editor.camera_sources
+        startup.editor.machine_editor.discard()
+        startup.editor.camera_sources.discard()
+        close_window(window)
+        delivery.detach()
 
 
 @pytest.mark.parametrize(
     "operation",
-    ("draft", "invalid_save", "failed_write", "invalid_reload", "missing_reload"),
+    (
+        "draft",
+        "invalid_save",
+        "failed_write",
+        "unconfirmed_audit",
+        "invalid_reload",
+        "missing_reload",
+    ),
 )
 def test_unconfirmed_communication_changes_keep_startup_warning(
     qapp: QApplication,
@@ -216,17 +319,29 @@ def test_unconfirmed_communication_changes_keep_startup_warning(
                 denied,
             )
             page.save_settings.click()
+        elif operation == "unconfirmed_audit":
+            refuse(startup.data.audit, "completions", "communication.save")
+            page.save_settings.click()
         elif operation in ("invalid_reload", "missing_reload"):
             if operation == "missing_reload":
                 startup.data.communication.unlink()  # Isolated test fixture only.
             page.reload_settings()
         until(lambda: not page.busy)
-        assert page.dirty and page.web_panel.port.value() == 9000
-        assert "startup_communication" in window.configuration_messages
+        assert page.web_panel.port.value() == 9000
+        assert page.dirty == (operation != "unconfirmed_audit")
         assert startup.communication_error in window.event_label.toolTip()
         if operation != "draft":
             assert page.preferences_status.toolTip()
-        if operation != "missing_reload":
+        if operation == "unconfirmed_audit":
+            assert (
+                load_communication_preferences(startup.data.communication).web.port
+                == 9000
+            )
+            assert (
+                text("configuration_confirmation_incomplete", window.language)
+                in page.preferences_status.text()
+            )
+        elif operation != "missing_reload":
             assert startup.data.communication.read_bytes() == before
 
 

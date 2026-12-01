@@ -57,9 +57,9 @@ are empty catalogs and discovery creates nothing. Malformed/unreadable entries
 remain visible with their paths; unrelated valid entries remain usable. Identities that collide under casefold are all excluded with diagnostics, never
 chosen arbitrarily.
 Only the selected Recipe and its actual Model/layout/source dependencies govern
-candidate readiness; unrelated catalog issues are nonblocking. Missing required data
-keeps the shell UNCONFIGURED; a structurally valid candidate with unavailable
-Folder inputs can remain READY with a warning but fails Start preflight.
+candidate readiness. Unrelated catalog issues remain visible after preparation.
+Missing required data keeps the shell UNCONFIGURED. A structurally valid candidate
+with unavailable Folder inputs can remain READY with a warning but fails Start preflight.
 Unreliable saved preferences are not silently overwritten. Invalid optional language
 can fall back visibly; required Model/Recipe identities cannot be guessed.
 
@@ -1352,13 +1352,13 @@ Recipe Save. It submits the selected immutable Model identity to the
 so neither connected cameras nor Folder inputs are needed. The adjacent status icon
 shows unknown, preparing, succeeded or failed with localized accessible names.
 
-When a failed request matches the selected Model, the Recipe engineering view shows
-the recorded exception type and message in the footer event area. Higher-priority
-operational messages take precedence. The footer elides long summaries and retains
-the full details as literal text in its tooltip and accessible description. If no
-details were recorded, the footer uses the localized failure caption. The message
-clears on leaving Recipe, changing to a different Model, leaving the failed state,
-or losing engineering access.
+When the latest failed request matches the selected Model, Engineer and
+Administrator see **Model cache preparation failed** beneath the Model selector.
+Its tooltip and accessible description retain the full recorded exception type
+and message as literal text. The caption remains visible when no detail was recorded.
+A retry, a different Model or loss of engineering access clears this feedback.
+Returning to Recipe or reselecting the Model shows the failure while it still
+matches the current observation.
 
 Preparation can take minutes. Close waits asynchronously for native work and cleanup,
 and Start is unavailable while preparation owns resources. Recipe selection and editing
@@ -1577,6 +1577,8 @@ while MachineLayout validation/write fails, or vice versa. Partial-save feedback
 identifies the saved definition and the other definition's unresolved outcome.
 It survives ROI and reference selection and language changes until a retry
 confirms the outcome or a confirmed reload restores the saved definitions.
+Each confirmed file Save clears its corresponding startup error. First-use
+camera setup guidance remains until both definitions are persisted.
 Invalid or externally changed saved files require explicit reload/repair and are
 not silently replaced.
 Save never prepares/applies a candidate or changes the connected source.

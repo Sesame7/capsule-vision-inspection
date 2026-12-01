@@ -189,7 +189,7 @@ def test_model_cache_error_details_require_recipe_engineering_access(
     app, page = screen.bridge.application, screen.recipe_page
     login(screen, Role.ENGINEER)
     screen.navigate(1)
-    footer = screen.event_label
+    local, footer = page.cache_failure, screen.event_label
     message = "Local model initialization details"
 
     def broken(_request: object) -> None:
@@ -197,17 +197,17 @@ def test_model_cache_error_details_require_recipe_engineering_access(
 
     monkeypatch.setattr(app, "_preparation_factory", broken)
     page.buttons["cache_prepare"].click()
-    until(lambda: message in footer.accessibleDescription())
+    until(lambda: local.isVisible() and message in local.accessibleDescription())
     failed = app.preparation_snapshot()
     assert failed.state is ModelPreparationState.FAILED and failed.request is not None
 
-    QToolTip.showText(
-        footer.mapToGlobal(footer.rect().center()), footer.toolTip(), footer
-    )
+    QToolTip.showText(local.mapToGlobal(local.rect().center()), local.toolTip(), local)
     assert QToolTip.isVisible()
     for role in (Role.OPERATOR, Role.GUEST):
         login(screen, role)
         assert page.browsing and page.selected_model() == failed.request.model
+        assert not local.isVisible() and not local.text() and not local.toolTip()
+        assert not local.accessibleDescription()
         assert not footer.text() and not footer.toolTip()
         assert not footer.accessibleDescription()
         assert (
@@ -216,8 +216,12 @@ def test_model_cache_error_details_require_recipe_engineering_access(
         assert app.preparation_snapshot() == failed
     until(lambda: not QToolTip.isVisible())
 
-    login(screen, Role.ENGINEER)
-    assert footer.accessibleDescription() == f"ValueError: {message}"
+    for role in (Role.ENGINEER, Role.ADMINISTRATOR):
+        login(screen, role)
+        assert (
+            local.isVisible()
+            and local.accessibleDescription() == f"ValueError: {message}"
+        )
 
 
 def test_switch_keeps_engineering_controls_until_successful_replacement(

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
+from html import escape
 from pathlib import Path
 from sys import get_int_max_str_digits
 from threading import Event, Thread
@@ -85,6 +86,7 @@ from .style import (
     button_width,
     production_icon,
     set_button_caption,
+    set_status_tooltip,
     shell_icon,
     theme_colors,
 )
@@ -198,16 +200,14 @@ class RecipePage(QWidget):
         bridge: QtProductionBridge,
         editing: EditingCoordinator,
         *,
+        startup_feedback: Callable[[Language], tuple[str, str]],
         label_reader: ModelLabelReader | None = None,
-        configuration_messages: tuple[str, ...] = (),
-        configuration_details: str = "",
     ) -> None:
         super().__init__()
         self.setObjectName("page_recipe")
         self.bridge, self.editing, self.session = bridge, editing, editing.session
         self._label_reader = label_reader
-        self.configuration_messages = configuration_messages
-        self.configuration_details = configuration_details
+        self._startup_feedback = startup_feedback
         self.preview: RecipeTuning | None = None
         self.language: Language = "zh"
         self._loading = False
@@ -359,6 +359,11 @@ class RecipePage(QWidget):
         self.model_controls = ModelControls(self, editing)
         model_row.addWidget(self.model_controls)
         model_layout.addLayout(model_row)
+        self.cache_failure = QLabel(self.model_section)
+        self.cache_failure.setProperty("role", "error")
+        self.cache_failure.setTextFormat(Qt.TextFormat.PlainText)
+        self.cache_failure.setWordWrap(True)
+        model_layout.addWidget(self.cache_failure)
         self.label_choices = QWidget(self.model_section)
         self.label_choices.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum
@@ -531,7 +536,7 @@ class RecipePage(QWidget):
         )  # Eligibility only; references stay frozen.
         self.set_language("zh")
         self.reload()
-        if self.configuration_messages:
+        if self._startup_feedback(self.language)[0]:
             # Initial discovery errors already have localized bootstrap summaries
             # and detailed tooltips. Later user-operation errors keep precedence.
             self._error = ""
@@ -1031,7 +1036,9 @@ class RecipePage(QWidget):
             button.setEnabled(can_tune)
             button.setChecked(self.preview is not None and self.preview.mode == mode)
         self.refresh_theme()
-        self._present_cache_status(self._matching_cache_preparation(model, preparation))
+        self._present_cache_status(
+            self._matching_cache_preparation(model, preparation), browsing=browsing
+        )
         self._present_model(model, recipe.defaults.vimo, editable=allowed)
         for line in self.metadata.values():
             line.setEnabled(allowed or browsing)
@@ -1090,9 +1097,7 @@ class RecipePage(QWidget):
         self.identity.setText("" if state == "saved" else text(state, language))
         self.identity.setToolTip("")
         self.identity.setAccessibleName(text(state, language))
-        startup_message = " · ".join(
-            text(key, language) for key in self.configuration_messages
-        )
+        startup_message, startup_details = self._startup_feedback(language)
         feedback = text(self._feedback, language) if self._feedback else ""
         self.status.setText(
             (text(self._error_key, language) if self._error else "")
@@ -1109,8 +1114,8 @@ class RecipePage(QWidget):
             "\n".join(
                 part
                 for part in (
-                    self._error if self._error_key != "cache_failed" else "",
-                    self.configuration_details,
+                    self._error,
+                    startup_details,
                     self._catalog_error,
                     self._labels_error,
                 )
@@ -1261,48 +1266,45 @@ class RecipePage(QWidget):
             return preparation
         return None
 
-    def cache_failure_details(self) -> str | None:
-        """Return matching failure details for engineering, or empty text for the caption."""
-        if self.browsing:
-            return None
-        preparation = self._matching_cache_preparation(
-            self.selected_model(), self.bridge.application.preparation_snapshot()
+    def _present_cache_status(
+        self, preparation: ModelPreparationSnapshot | None, *, browsing: bool
+    ) -> None:
+        state = preparation.state if preparation else ModelPreparationState.UNKNOWN
+        key, symbol = {
+            ModelPreparationState.UNKNOWN: ("unknown", "unknown"),
+            ModelPreparationState.PREPARING: ("preparing", "STARTING"),
+            ModelPreparationState.SUCCEEDED: ("technical_success", "READY"),
+            ModelPreparationState.FAILED: ("cache_failed", "FAULT"),
+        }[state]
+        caption = text(key, self.language)
+        self.cache_status.setAccessibleName(
+            text("cache_prepare", self.language) + " · " + caption
         )
-        if preparation is None or preparation.state is not ModelPreparationState.FAILED:
-            return None
-        issue = preparation.issue
-        return (
+        icon = production_icon(
+            symbol,
+            theme_colors(self).secondary
+            if state is ModelPreparationState.UNKNOWN
+            else None,
+        )
+        self.cache_status.setPixmap(icon.pixmap(Style.icon, Style.icon))
+        failed = state is ModelPreparationState.FAILED and not browsing
+        issue = preparation.issue if preparation and failed else None
+        detail = (
             ": ".join(
                 part for part in (issue.exception_type, issue.message) if part.strip()
             )
-            if issue is not None
+            if issue
             else ""
         )
-
-    def _present_cache_status(
-        self, preparation: ModelPreparationSnapshot | None
-    ) -> None:
-        state = preparation.state if preparation else ModelPreparationState.UNKNOWN
-        key = {
-            ModelPreparationState.UNKNOWN: "unknown",
-            ModelPreparationState.PREPARING: "preparing",
-            ModelPreparationState.SUCCEEDED: "technical_success",
-            ModelPreparationState.FAILED: "cache_failed",
-        }[state]
-        self.cache_status.setAccessibleName(
-            text("cache_prepare", self.language) + " · " + text(key, self.language)
+        self.cache_failure.setText(caption if failed else "")
+        self.cache_failure.setAccessibleDescription(detail)
+        set_status_tooltip(
+            self.cache_failure,
+            f"<span style='white-space: pre-wrap'>{escape(detail)}</span>"
+            if detail
+            else "",
         )
-        colors = theme_colors(self)
-        icon = production_icon(
-            {
-                ModelPreparationState.UNKNOWN: "unknown",
-                ModelPreparationState.PREPARING: "STARTING",
-                ModelPreparationState.SUCCEEDED: "READY",
-                ModelPreparationState.FAILED: "FAULT",
-            }[state],
-            colors.secondary if state is ModelPreparationState.UNKNOWN else None,
-        )
-        self.cache_status.setPixmap(icon.pixmap(Style.icon, Style.icon))
+        self.cache_failure.setVisible(failed)
 
     def _present_model(
         self, model: ModelDefinition | None, vimo: ViMoCheckConfig, *, editable: bool
@@ -1371,7 +1373,7 @@ class RecipePage(QWidget):
         try:
             future = self.bridge.application.prepare_model_cache(request)
         except Exception as exc:
-            self._report_error(exc, "cache_failed")
+            self._report_error(exc, "model_action_error")
         else:
             self._delivery.watch("model_cache", future)
         self.refresh_state()

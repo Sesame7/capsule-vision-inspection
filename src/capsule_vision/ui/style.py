@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QStyleOptionComboBox,
+    QToolTip,
     QWidget,
 )
 
@@ -180,6 +181,14 @@ def set_button_caption(button: QPushButton, caption: str, width: int) -> None:
         )
     )
     button.setAccessibleName(caption)
+
+
+def set_status_tooltip(label: QLabel, tooltip: str) -> None:
+    previous = label.toolTip()
+    if tooltip != previous:
+        if previous and QToolTip.text() == previous:
+            QToolTip.hideText()
+        label.setToolTip(tooltip)
 
 
 def set_service_title(icon: QLabel, title: QLabel, symbol: str | QIcon) -> None:

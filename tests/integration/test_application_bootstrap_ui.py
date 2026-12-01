@@ -258,7 +258,7 @@ def test_no_recipe_fallback_in_widget_and_explicit_selection_can_apply(
             lambda: load_preferences(data.preferences).last_applied_recipe_id == "local"
         )
         assert startup.application.snapshot().state is ApplicationState.READY
-        assert not window.configuration_issue
+        assert not window.recipe_page.status.toolTip()
     finally:
         close_window(window)
         delivery.detach()

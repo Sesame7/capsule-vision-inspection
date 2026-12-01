@@ -103,13 +103,12 @@ def test_folder_warning_survives_preparation_and_source_save_until_start(
         assert missing in window.event_label.toolTip()
         workspace.save_setup()
         until(lambda: not window.recipe_page.busy)
-        assert "startup_source_unavailable" in window.configuration_messages
         assert missing in window.recipe_page.status.toolTip()
         assert startup.application.snapshot().candidate_requires_preparation
         select_production_recipe(window)
         until(lambda: not window.recipe_page.busy)
         assert not startup.application.snapshot().candidate_requires_preparation
-        assert "startup_source_unavailable" in window.configuration_messages
+        assert missing in window.event_label.accessibleDescription()
         assert startup.application.snapshot().state is ApplicationState.READY
         assert startup.application.snapshot().active is None and not engine.calls
     finally:
@@ -142,7 +141,8 @@ def test_successful_start_clears_source_warning_but_not_manifest_recovery(
     try:
         select_production_recipe(window)
         until(lambda: not window.recipe_page.busy)
-        assert "startup_source_unavailable" in window.configuration_messages
+        source_caption = text("startup_source_unavailable", window.language)
+        assert source_caption in window.recipe_page.status.text()
         with pytest.raises(ApplicationError) as failure:
             startup.application.start().result(WAIT)
         assert (
@@ -152,8 +152,11 @@ def test_successful_start_clears_source_warning_but_not_manifest_recovery(
             path.write_bytes(contents)
         window.bridge.start()
         until(lambda: window.snapshot.state is ApplicationState.RUNNING)
-        assert "startup_source_unavailable" not in window.configuration_messages
-        assert "startup_language" in window.configuration_messages
+        assert source_caption not in window.recipe_page.status.text()
+        assert (
+            text("startup_language", window.language)
+            in window.recipe_page.status.text()
+        )
         assert text("preferences_error", "zh") in window.event_label.text()
         assert "invalid language" in window.event_label.toolTip()
         assert data.preferences.read_bytes() == original

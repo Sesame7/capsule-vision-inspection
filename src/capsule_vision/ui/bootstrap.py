@@ -181,9 +181,7 @@ def create_window(startup: Startup, delivery: FutureDelivery) -> MainWindow:
         language=startup.preferences.language if startup.preferences else "zh",
         recipe_editor=startup.editor,
         layout=startup.machine.layout if startup.machine else None,
-        configuration_issue="\n".join(i.detail for i in startup.issues),
-        configuration_messages=tuple(dict.fromkeys(i.key for i in startup.issues)),
-        configuration_notices=tuple((i.key, i.detail) for i in startup.issues),
+        startup_notices=startup.issues,
     )
     window.communication.configure_preferences(
         startup.data.communication, startup.communication, startup.communication_error
