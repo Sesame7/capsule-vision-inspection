@@ -350,7 +350,9 @@ def test_batch_pdf_requires_current_query_and_keeps_admitted_batch(
         delivery.detach()
 
 
-@pytest.mark.parametrize("language", ["zh", "en", "zh-TW", "de", "lzh"])
+@pytest.mark.parametrize(
+    "language", ["zh", "en", "zh-TW", "de", "lzh", "ar", "fa", "ur"]
+)
 def test_direct_pdf_freezes_selected_ng_batch_and_language(
     qapp: QApplication, tmp_path: Path, language: Language
 ) -> None:

@@ -589,7 +589,11 @@ def test_language_popup_retains_all_native_names_within_available_screen(
     selector = window.language_selector
     selected = selector.currentData()
     application = window.bridge.application.snapshot()
-    divider = selector.findData("lzh") - 1
+    divider = next(
+        i
+        for i, code in enumerate(LANGUAGE_DISPLAY_ORDER)
+        if layout_direction(code) == "rtl"
+    )
     assert selector.count() == selector.maxVisibleItems() == len(LANGUAGES) + 1
     entries: list[tuple[str, str | None]] = [
         (LANGUAGE_NAMES[language], language) for language in LANGUAGE_DISPLAY_ORDER

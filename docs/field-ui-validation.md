@@ -241,7 +241,7 @@ because Windows reserves space for the frame and taskbar.
 Exercise the changed workflow in Simplified Chinese, English and a representative
 longer translation or complex script. Distribute light and dark themes across
 those checks. Test catalog keys, placeholders and language identities across all
-65 locales. Test keyboard operation, permissions and the original values behind
+68 locales. Test keyboard operation, permissions and the original values behind
 elided text independently of the visual sample.
 
 Capture in the active field session using its existing PySide6/native Windows

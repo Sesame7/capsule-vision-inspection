@@ -37,6 +37,9 @@ from capsule_vision.ui.production_presentation import Indicator
 from capsule_vision.web.runtime import WebState
 
 PRIORITY_UI_LANGUAGES = (
+    "ar",
+    "fa",
+    "ur",
     "lzh",
     "zh-TW",
     "ja",
@@ -1235,6 +1238,9 @@ EXPECTED_LANGUAGE_NAMES: dict[Language, str] = {
     "hy": "Հայերեն",
     "ti": "ትግርኛ",
     "lzh": "文言",
+    "ar": "العربية",
+    "fa": "فارسی",
+    "ur": "اردو",
 }
 
 # Current coverage rules, independent of language insertion order. These specific
@@ -1610,6 +1616,9 @@ def test_display_order_is_separate_from_saved_language_identities() -> None:
         "ti",
         "am",
         "km",
+        "ur",
+        "ar",
+        "fa",
         "lzh",
     )
     assert set(LANGUAGE_DISPLAY_ORDER) == set(LANGUAGES)
@@ -1650,6 +1659,9 @@ def test_localized_operational_text_preserves_codes_and_distinctions() -> None:
     preview_presence: tuple[tuple[Language, str], ...] = (
         ("zh-TW", "不執行占位判定"),
         ("lzh", "不驗其有無"),
+        ("ar", "دون فحص الإشغال"),
+        ("fa", "بدون بررسی حضور کپسول"),
+        ("ur", "کیپسول کی موجودگی نہیں جانچتا"),
         ("de", "ohne Anwesenheitserkennung"),
         ("hi", "उपस्थिति नहीं जाँचता"),
     )
@@ -1665,6 +1677,48 @@ def test_language_preferences_round_trip(tmp_path: Path) -> None:
         loaded = read_preferences(path)
         assert loaded.preferences == expected, language
         assert not loaded.invalid_language, language
+
+
+@pytest.mark.parametrize(
+    ("language", "software_stop", "physical_rejection", "explicit_read"),
+    [
+        (
+            "ar",
+            "لا يعمل كإيقاف طوارئ للمعدات",
+            "لا يعني ACK حدوث الطرد",
+            "بطلب قراءة صريح",
+        ),
+        (
+            "fa",
+            "توقف اضطراری سخت‌افزار نیست",
+            "ACK به معنی دفع فیزیکی محصول نیست",
+            "صریحاً بخوانید",
+        ),
+        (
+            "ur",
+            "مشین کا ہنگامی اسٹاپ نہیں",
+            "واقعی خارج ہونے کی تصدیق نہیں",
+            "الگ سے پڑھیں",
+        ),
+    ],
+)
+def test_arabic_persian_and_urdu_native_coverage_and_safety_wording(
+    language: Language, software_stop: str, physical_rejection: str, explicit_read: str
+) -> None:
+    authored = EXTRA_STRINGS[language]
+    assert (
+        authored.keys() == STRINGS.keys() - ENGLISH_FALLBACK_KEYS - TECHNICAL_TOKEN_KEYS
+    )
+    assert OPTIONAL_NATIVE_KEYS <= authored.keys()
+    for key, caption in authored.items():
+        assert any(
+            "\u0600" <= char <= "\u06ff" and char.isalpha() for char in caption
+        ), key
+    assert software_stop in text("software_stop", language)
+    assert physical_rejection in text("plc_next_start", language)
+    assert explicit_read in text("comm_write_unknown", language)
+    assert text("error", language) != text("FAULT", language)
+    assert text("production_stop", language) != text("replay_pause", language)
 
 
 def test_literary_chinese_preserves_critical_operational_distinctions() -> None:
@@ -1839,7 +1893,7 @@ def test_catalog_essential_coverage_and_format_fields() -> None:
     }
     assert tuple(LANGUAGE_NAMES) == LANGUAGES
     assert set(EXTRA_STRINGS) == set(LANGUAGES) - {"zh", "en"}
-    assert len(set(LANGUAGES)) == len(LANGUAGES) == 65
+    assert len(set(LANGUAGES)) == len(LANGUAGES) == 68
     assert LANGUAGE_NAMES["zh-TW"] == "繁體中文"
     assert len(set(LANGUAGE_NAMES.values())) == len(LANGUAGES)
     formatter = Formatter()
@@ -1885,7 +1939,8 @@ def test_watch_short_captions_are_explicit_for_every_language() -> None:
             )
         captions = tuple(text(key, language) for key in WATCH_SHORT_KEYS)
         assert all(caption.strip() and "…" not in caption for caption in captions)
-        assert "1" in captions[2] and captions[3].endswith("1s")
+        assert "1" in captions[2]
+        assert captions[3].removesuffix("\u2069").endswith("1s")
         assert captions[2] != captions[3]
     assert tuple(text(key, "en") for key in WATCH_SHORT_KEYS) == (
         "Remove",
@@ -2193,6 +2248,9 @@ def test_generated_localization_keys_remain_reachable_in_every_language() -> Non
 def test_language_codes_are_exact_and_invalid_types_remain_rejected() -> None:
     invalid_mapping: dict[str, object] = {}
     for value in (
+        "ar-SA",
+        "fa-IR",
+        "ur-PK",
         "pt_BR",
         "pt_PT",
         "pt",
@@ -2282,8 +2340,8 @@ with patch('threading.Thread.start', side_effect=AssertionError('import-time thr
         assert 'capsule_vision.localization.catalog' not in sys.modules
         from capsule_vision.localization import catalog, translations
 assert not any(n.startswith(('PySide6', 'capsule_vision.ui', 'capsule_vision.configuration')) for n in sys.modules)
-assert len(languages.LANGUAGES) == 65 and 'comm_transport_error' in catalog.STRINGS
-assert len(translations.EXTRA_STRINGS) == 63
+assert len(languages.LANGUAGES) == 68 and 'comm_transport_error' in catalog.STRINGS
+assert len(translations.EXTRA_STRINGS) == len(languages.LANGUAGES) - 2
 """
     subprocess.run(
         [sys.executable, "-c", script], check=True, capture_output=True, text=True

@@ -69,6 +69,9 @@ type Language = Literal[
     "hy",
     "ti",
     "lzh",
+    "ar",
+    "fa",
+    "ur",
 ]
 
 LANGUAGES: tuple[Language, ...] = (
@@ -137,6 +140,9 @@ LANGUAGES: tuple[Language, ...] = (
     "hy",
     "ti",
     "lzh",
+    "ar",
+    "fa",
+    "ur",
 )
 
 
@@ -144,7 +150,7 @@ type LayoutDirection = Literal["ltr", "rtl"]
 
 # Direction metadata alone never admits a code to preferences or the selector.
 _LAYOUT_DIRECTIONS: dict[str, LayoutDirection] = dict.fromkeys(LANGUAGES, "ltr")
-_LAYOUT_DIRECTIONS.update({"lzh": "rtl", "ar": "rtl"})
+_LAYOUT_DIRECTIONS.update({"lzh": "rtl", "ar": "rtl", "fa": "rtl", "ur": "rtl"})
 
 
 def layout_direction(language: str) -> LayoutDirection:
@@ -221,6 +227,9 @@ LANGUAGE_NAMES: dict[Language, str] = {
     "hy": "Հայերեն",
     "ti": "ትግርኛ",
     "lzh": "文言",
+    "ar": "العربية",
+    "fa": "فارسی",
+    "ur": "اردو",
 }
 
 
@@ -340,4 +349,7 @@ LANGUAGE_LABELS = {
     "hy": "HY",
     "ti": "TI",
     "lzh": "文言",
+    "ar": "AR",
+    "fa": "FA",
+    "ur": "UR",
 }

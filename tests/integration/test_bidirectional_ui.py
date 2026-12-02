@@ -1,13 +1,12 @@
-"""Drive both window owners with released Literary Chinese and a process-local RTL test language."""
+"""Drive both window owners with the released RTL languages."""
 
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
-from typing import cast
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QPalette, QTextLayout, QTextOption
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -25,7 +24,7 @@ from PySide6.QtWidgets import (
     QTreeView,
 )
 from tests.support.ng_capsules import sample
-from tests.support.qt import close_window, delete_widget, until
+from tests.support.qt import close_window, delete_widget, ensure_test_fonts, until
 from tests.support.startup import authenticated_startup, saved_data
 from tests.unit.test_alarm_report import event, offer
 
@@ -34,7 +33,6 @@ from capsule_vision.application.identity_models import Account, Role
 from capsule_vision.localization import languages
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
-from capsule_vision.localization.translations import EXTRA_STRINGS
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.direction import LTR, RTL, file_dialog_options, technical_run
 from capsule_vision.ui.future_delivery import FutureDelivery
@@ -54,45 +52,82 @@ def select_popup_language(selector: LanguageSelector, language: Language) -> Non
         QTest.keyClick(view, Qt.Key.Key_Down)
         QTest.keyClick(view, Qt.Key.Key_Down)
     else:
+        rtl = [
+            code
+            for code in languages.LANGUAGE_DISPLAY_ORDER
+            if languages.layout_direction(code) == "rtl"
+        ]
         QTest.keyClick(view, Qt.Key.Key_End)
-        QTest.keyClick(view, Qt.Key.Key_Up)
-        assert (
-            view.currentIndex().data(Qt.ItemDataRole.UserRole)
-            == languages.LANGUAGE_DISPLAY_ORDER[-2]
-        )
-        QTest.keyClick(view, Qt.Key.Key_Down)
+        for _ in rtl:
+            QTest.keyClick(view, Qt.Key.Key_Up)
+        assert view.currentIndex().data(Qt.ItemDataRole.UserRole) == "km"
+        for _ in range(rtl.index(language) + 1):
+            QTest.keyClick(view, Qt.Key.Key_Down)
     assert view.currentIndex().data(Qt.ItemDataRole.UserRole) == language
     QTest.keyClick(view, Qt.Key.Key_Return)
     assert not view.window().isVisible() and selector.currentData() == language
 
 
-def test_released_languages_and_reserved_directions() -> None:
-    assert len(languages.LANGUAGES) == 65
+def test_released_layout_directions() -> None:
+    assert len(languages.LANGUAGES) == 68
     assert {
         code
         for code in languages.LANGUAGES
         if languages.layout_direction(code) == "rtl"
-    } == {"lzh"}
-    assert languages.is_language("lzh") and not languages.is_language("ar")
-    assert languages.layout_direction("ar") == "rtl"
-    assert "ar" not in languages.LANGUAGE_DISPLAY_ORDER
+    } == {"ar", "fa", "ur", "lzh"}
 
 
-@pytest.mark.parametrize("code", ["ar", "lzh"])
-def test_window_direction_and_technical_edit_round_trip(
-    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str
+@pytest.mark.parametrize("language", ["ar", "fa", "ur"])
+def test_embedded_technical_expressions_match_standalone_ltr_glyphs(
+    qapp: QApplication, language: Language
 ) -> None:
-    language = cast(Language, code)
-    if code == "ar":
-        monkeypatch.setattr(languages, "LANGUAGES", (*languages.LANGUAGES, language))
-        monkeypatch.setattr(
-            languages,
-            "LANGUAGE_DISPLAY_ORDER",
-            (*languages.LANGUAGE_DISPLAY_ORDER, language),
+    ensure_test_fonts()
+
+    def glyph_positions(
+        caption: str, expression: str, direction: Qt.LayoutDirection
+    ) -> list[float]:
+        layout = QTextLayout(caption, qapp.font())
+        option = QTextOption()
+        option.setTextDirection(direction)
+        layout.setTextOption(option)
+        layout.beginLayout()
+        line = layout.createLine()
+        line.setLineWidth(4000)
+        layout.endLayout()
+        start = caption.index(expression)
+        runs = layout.glyphRuns(
+            start, len(expression), QTextLayout.GlyphRunRetrievalFlag.RetrieveAll
         )
-        monkeypatch.setitem(languages.LANGUAGE_NAMES, language, code)
-        monkeypatch.setitem(languages.LANGUAGE_LABELS, code, code)
-        monkeypatch.setitem(EXTRA_STRINGS, language, {})
+        positions = {
+            index: point.x()
+            for run in runs
+            for index, point in zip(run.stringIndexes(), run.positions(), strict=True)
+        }
+        return [
+            positions[i] - positions[start]
+            for i in range(start, start + len(expression))
+        ]
+
+    hint = text("process_value_hint", language).format(
+        name="RPM", minimum=-10, maximum=2048, addresses="D300–D301"
+    )
+    for caption, expression in (
+        (text("comm_watch_auto", language), "1s"),
+        (text("comm_watch_auto_short", language), "1s"),
+        (text("comm_watch_stop_short", language), "1s"),
+        (text("plc_modbus_base_hint", language), "0–65532"),
+        (text("vision_dimensions_only", language).format(width=60, height=20), "60×20"),
+        (hint.splitlines()[1], "-10–2048"),
+    ):
+        assert glyph_positions(caption, expression, RTL) == pytest.approx(
+            glyph_positions(expression, expression, LTR), abs=0.1
+        )
+
+
+@pytest.mark.parametrize("language", ["ar", "fa", "ur", "lzh"])
+def test_window_direction_and_technical_edit_round_trip(
+    qapp: QApplication, tmp_path: Path, language: Language
+) -> None:
     data = saved_data(tmp_path / "normal")
     startup = authenticated_startup(data)
     delivery = FutureDelivery()

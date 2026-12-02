@@ -34,7 +34,7 @@ from capsule_vision.configuration.preferences import (
 )
 from capsule_vision.inspection import CameraId
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import Language, layout_direction
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 
@@ -105,7 +105,7 @@ def test_sparse_source_file_opens_vision_without_implicit_repair(
         delivery.detach()
 
 
-@pytest.mark.parametrize("language", ("zh", "lzh"))
+@pytest.mark.parametrize("language", ("zh", "lzh", "ar", "fa", "ur"))
 def test_saved_apply_language_restart_and_no_production_side_effects(
     qapp: QApplication, tmp_path: Path, language: Language
 ) -> None:
@@ -151,7 +151,7 @@ def test_saved_apply_language_restart_and_no_production_side_effects(
     restored_window = create_window(restored, restored_delivery)
     try:
         assert restored_window.language_selector.currentData() == language
-        assert restored_window.isRightToLeft() == (language == "lzh")
+        assert restored_window.isRightToLeft() == (layout_direction(language) == "rtl")
         assert restored.prepared is not None
         assert restored.prepared.configuration.recipe_id == "second"
         assert (
