@@ -105,7 +105,7 @@ def test_sparse_source_file_opens_vision_without_implicit_repair(
         delivery.detach()
 
 
-@pytest.mark.parametrize("language", ("zh", "lzh", "ar", "fa", "ur"))
+@pytest.mark.parametrize("language", ("zh", "lzh", "ar", "fa", "ur", "my", "lo", "he"))
 def test_saved_apply_language_restart_and_no_production_side_effects(
     qapp: QApplication, tmp_path: Path, language: Language
 ) -> None:

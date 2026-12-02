@@ -72,6 +72,9 @@ type Language = Literal[
     "ar",
     "fa",
     "ur",
+    "my",
+    "lo",
+    "he",
 ]
 
 LANGUAGES: tuple[Language, ...] = (
@@ -143,6 +146,9 @@ LANGUAGES: tuple[Language, ...] = (
     "ar",
     "fa",
     "ur",
+    "my",
+    "lo",
+    "he",
 )
 
 
@@ -150,7 +156,9 @@ type LayoutDirection = Literal["ltr", "rtl"]
 
 # Direction metadata alone never admits a code to preferences or the selector.
 _LAYOUT_DIRECTIONS: dict[str, LayoutDirection] = dict.fromkeys(LANGUAGES, "ltr")
-_LAYOUT_DIRECTIONS.update({"lzh": "rtl", "ar": "rtl", "fa": "rtl", "ur": "rtl"})
+_LAYOUT_DIRECTIONS.update(
+    {"lzh": "rtl", "ar": "rtl", "fa": "rtl", "ur": "rtl", "he": "rtl"}
+)
 
 
 def layout_direction(language: str) -> LayoutDirection:
@@ -230,6 +238,9 @@ LANGUAGE_NAMES: dict[Language, str] = {
     "ar": "العربية",
     "fa": "فارسی",
     "ur": "اردو",
+    "my": "မြန်မာဘာသာ",
+    "lo": "ພາສາລາວ",
+    "he": "עברית",
 }
 
 
@@ -242,8 +253,8 @@ def _native_name_order(language: Language) -> str:
 
 
 # Within each direction: pinned choices, Latin native names, then Greek,
-# Cyrillic, Armenian, Georgian, Japanese, Korean, Thai, Devanagari, Bengali, Tamil, Telugu,
-# Sinhala, Ethiopic and Khmer script groups.
+# Cyrillic, Armenian, Georgian, Japanese, Korean, Thai, Lao, Devanagari, Bengali,
+# Tamil, Telugu, Sinhala, Ethiopic, Khmer and Burmese script groups.
 _PINNED: tuple[Language, ...] = ("zh", "zh-TW", "en")
 _SCRIPT_GROUPS: tuple[tuple[Language, ...], ...] = (
     ("el",),
@@ -253,6 +264,7 @@ _SCRIPT_GROUPS: tuple[tuple[Language, ...], ...] = (
     ("ja",),
     ("ko",),
     ("th",),
+    ("lo",),
     ("hi", "mr", "ne"),
     ("bn",),
     ("ta",),
@@ -260,6 +272,7 @@ _SCRIPT_GROUPS: tuple[tuple[Language, ...], ...] = (
     ("si",),
     ("am", "ti"),
     ("km",),
+    ("my",),
 )
 _NATIVE_NAME_ORDER: tuple[Language, ...] = (
     *_PINNED,
@@ -352,4 +365,7 @@ LANGUAGE_LABELS = {
     "ar": "AR",
     "fa": "FA",
     "ur": "UR",
+    "my": "MY",
+    "lo": "LO",
+    "he": "HE",
 }

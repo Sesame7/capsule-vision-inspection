@@ -86,7 +86,7 @@ Qt-independent `localization/languages.py`. Static base text/resolution and auth
 translations live in `localization/catalog.py` and `localization/translations.py`.
 Configuration preferences persist only the selected code and import that identity
 contract; visual styling and widgets consume Localization directly. The shared
-Qt interface covers 745 maintained keys across 68 locales. This includes
+Qt interface covers 745 maintained keys across 71 locales. This includes
 Production and Recipe actions, camera and Model setup, PLC settings and
 diagnostics, Records, Batch, Audit, Alarms and report export.
 Both the incomplete-selection guidance and unavailable recorded Recipe ID
@@ -123,13 +123,14 @@ UI language codes are exact: `zh` (Simplified Chinese), `zh-TW` (Traditional Chi
 `mn` (Mongolian Cyrillic), `so` (Somali Latin), `tk` (Turkmen Latin),
 `tg` (Tajik Cyrillic), `az-Latn` (Azerbaijani Latin), `mg` (Malagasy Latin),
 `ky` (Kyrgyz Cyrillic), `ka` (Georgian), `hy` (Armenian), `ti` (Tigrinya, Ethiopic),
-`ar` (Modern Standard Arabic), `fa` (Iranian Persian) and `ur` (Pakistani Urdu).
+`ar` (Modern Standard Arabic), `fa` (Iranian Persian), `ur` (Pakistani Urdu),
+`my` (Burmese, မြန်မာဘာသာ), `lo` (Lao, ພາສາລາວ) and `he` (Hebrew, עברית).
 Tigrinya has an independent catalog, not Amharic translations.
 Afrikaans and Zulu use Latin script;
 Hausa preserves ɓ/ɗ/ƙ and Uzbek uses oʻ/gʻ. Alternative scripts are not aliases.
 `az-Latn` supports Latin-script Azerbaijani only; `az` and other scripts are not aliases.
 The collapsed selector uses compact language labels. In the main window and
-portable History, the native popup shows all 68 full names in one column.
+portable History, the native popup shows all 71 full names in one column.
 It aligns with the selector's right edge in LTR and left edge in RTL, within
 the work area of the screen containing the selector. It opens below by
 preference, or above when the full list cannot fit below and there is more room
@@ -137,9 +138,9 @@ above. The list scrolls when the available space on that side is too short.
 The popup groups languages by their declared layout direction. The LTR group
 starts with `zh`, `zh-TW` and `en`. The remaining Latin-script native names sort
 case/accent-insensitively. Greek, Cyrillic, Armenian, Georgian, Japanese, Korean,
-Thai, Devanagari, Bengali, Tamil, Telugu, Sinhala, Ethiopic and Khmer follow,
+Thai, Lao, Devanagari, Bengali, Tamil, Telugu, Sinhala, Ethiopic, Khmer and Burmese follow,
 with stable native-name order within each group. A native, non-selectable
-divider precedes the RTL group. Its native-name order is اردو (`ur`), العربية
+divider precedes the RTL group. Its native-name order is עברית (`he`), اردو (`ur`), العربية
 (`ar`), فارسی (`fa`) and 文言 (`lzh`).
 Each row aligns its name and globe to the left for an LTR language or to the
 right for an RTL language, in either window direction.
@@ -155,14 +156,16 @@ icon-only action names remain localized. Routine explanations that repeat labels
 states or other controls are omitted. Tooltips identify actions, explain essential
 operation limits, or retain elided identities and specific operator-recovery
 information. Routine runtime telemetry and diagnostic expansions are omitted.
-Each language identity declares its horizontal Qt layout direction. The four RTL
-languages use that direction in both window owners. The other 64 use LTR. The
+Each language identity declares its horizontal Qt layout direction. The five RTL
+languages use that direction in both window owners. The other 66 use LTR. The
 normal application saves the language preference. Portable History keeps its
-choice in memory. Each RTL locale has authored captions for all 745 maintained
-keys and all seven optional native keys. Arabic, Persian and Urdu use native Qt
-shaping and installed system fonts. Literary Chinese uses traditional Han
+choice in memory. Burmese, Lao and the five RTL locales each have authored captions for all
+745 maintained keys and all seven optional native keys. Burmese and Lao use
+standard Unicode text, including combining marks. Qt shapes these scripts,
+Arabic, Persian, Urdu and Hebrew using installed system fonts. Lao prefers
+Lao UI and Leelawadee UI so compact labels include upper and lower marks. Literary Chinese uses traditional Han
 characters in authored order, installed Chinese serif fonts with system fallback,
-and the Traditional Chinese calendar locale. Arabic-script captions keep a
+and the Traditional Chinese calendar locale. Arabic, Persian, Urdu and Hebrew captions keep a
 fixed refresh interval, numeric range or image dimension together as an LTR
 expression. Technical editors retain the original value, sign, separators and
 units. The Web observer retains its own language policy.
@@ -170,7 +173,7 @@ Qt visual acceptance uses the normal application fonts
 at the [portrait and landscape workstation profiles](field-ui-validation.md#native-screenshots-and-geometry).
 Windows must provide fonts for the selected script,
 including Arabic-script letters used in Persian and Urdu, Georgian, Armenian,
-Vietnamese marks, Thai, Indic scripts, Sinhala, Ethiopic and Khmer.
+Vietnamese marks, Thai, Lao, Burmese, Hebrew, Indic scripts, Sinhala, Ethiopic and Khmer.
 Qt uses existing Windows font fallback (such as Nirmala UI for Indic scripts and
 Sinhala, Ebrima for Ethiopic, Tahoma for Thai and Leelawadee UI for Khmer); fonts
 are not downloaded, bundled or converted at runtime.
@@ -399,7 +402,7 @@ Session changes refresh the menu and role-dependent controls.
 Account dialogs close when their actor loses the required identity/role. Close
 invalidates UI delivery and waits for the existing Application-owned worker cleanup.
 The current-user tooltip distinguishes first setup from unavailable storage. Identity menus, roles, forms,
-account management and feedback have native catalog entries in all 68 supported
+account management and feedback have native catalog entries in all 71 supported
 languages. Open identity dialogs refresh their captions without losing entered
 values or selected role identities. Unrelated optional UI entries retain their
 English fallback. Passwords are cleared from

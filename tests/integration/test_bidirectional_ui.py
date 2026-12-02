@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QLabel,
     QLineEdit,
     QMenu,
     QMessageBox,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QStyleOptionTab,
     QStyleOptionViewItem,
     QTreeView,
+    QWidget,
 )
 from tests.support.ng_capsules import sample
 from tests.support.qt import close_window, delete_widget, ensure_test_fonts, until
@@ -39,7 +41,7 @@ from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_review_window import HistoryReviewWindow
 from capsule_vision.ui.identity_controls import DisableDialog
 from capsule_vision.ui.shell import LanguageSelector
-from capsule_vision.ui.style import theme_colors
+from capsule_vision.ui.style import apply_theme, set_window_language, theme_colors
 
 
 def select_popup_language(selector: LanguageSelector, language: Language) -> None:
@@ -47,10 +49,10 @@ def select_popup_language(selector: LanguageSelector, language: Language) -> Non
     QTest.keyClick(selector, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
     view = selector.view()
     until(view.window().isVisible)
-    if language == "en":
+    if languages.layout_direction(language) == "ltr":
         QTest.keyClick(view, Qt.Key.Key_Home)
-        QTest.keyClick(view, Qt.Key.Key_Down)
-        QTest.keyClick(view, Qt.Key.Key_Down)
+        for _ in range(languages.LANGUAGE_DISPLAY_ORDER.index(language)):
+            QTest.keyClick(view, Qt.Key.Key_Down)
     else:
         rtl = [
             code
@@ -60,7 +62,7 @@ def select_popup_language(selector: LanguageSelector, language: Language) -> Non
         QTest.keyClick(view, Qt.Key.Key_End)
         for _ in rtl:
             QTest.keyClick(view, Qt.Key.Key_Up)
-        assert view.currentIndex().data(Qt.ItemDataRole.UserRole) == "km"
+        assert view.currentIndex().data(Qt.ItemDataRole.UserRole) == "my"
         for _ in range(rtl.index(language) + 1):
             QTest.keyClick(view, Qt.Key.Key_Down)
     assert view.currentIndex().data(Qt.ItemDataRole.UserRole) == language
@@ -69,15 +71,52 @@ def select_popup_language(selector: LanguageSelector, language: Language) -> Non
 
 
 def test_released_layout_directions() -> None:
-    assert len(languages.LANGUAGES) == 68
+    assert len(languages.LANGUAGES) == 71
     assert {
         code
         for code in languages.LANGUAGES
         if languages.layout_direction(code) == "rtl"
-    } == {"ar", "fa", "ur", "lzh"}
+    } == {"ar", "fa", "he", "ur", "lzh"}
 
 
-@pytest.mark.parametrize("language", ["ar", "fa", "ur"])
+def test_lao_stacked_marks_fit_native_label_after_theme_change(
+    qapp: QApplication,
+) -> None:
+    ensure_test_fonts()
+    owner = QWidget()
+    label = QLabel(text("display_name", "lo"), owner)
+    apply_theme(owner, "dark")
+    owner.show()
+
+    def painted_rows() -> list[int]:
+        image = label.grab().toImage()
+        rows: list[int] = []
+        for y in range(image.height()):
+            background = image.pixel(image.width() - 1, y)
+            ink = sum(image.pixel(x, y) != background for x in range(image.width()))
+            if ink:
+                rows.append(ink)
+        return rows
+
+    try:
+        ordinary_families = label.font().families()
+        set_window_language(owner, "lo")
+        apply_theme(owner, "light")
+        qapp.processEvents()
+        assert label.font().families()[:2] == ["Lao UI", "Leelawadee UI"]
+        hint = label.sizeHint()
+        label.resize(hint.width() + 12, hint.height())
+        compact = painted_rows()
+        label.resize(label.width(), label.height() + 48)
+        assert compact and compact == painted_rows()
+        set_window_language(owner, "en")
+        assert label.font().families() == ordinary_families
+    finally:
+        owner.close()
+        delete_widget(owner)
+
+
+@pytest.mark.parametrize("language", ["ar", "fa", "ur", "he"])
 def test_embedded_technical_expressions_match_standalone_ltr_glyphs(
     qapp: QApplication, language: Language
 ) -> None:
@@ -124,7 +163,7 @@ def test_embedded_technical_expressions_match_standalone_ltr_glyphs(
         )
 
 
-@pytest.mark.parametrize("language", ["ar", "fa", "ur", "lzh"])
+@pytest.mark.parametrize("language", ["ar", "fa", "ur", "he", "lzh"])
 def test_window_direction_and_technical_edit_round_trip(
     qapp: QApplication, tmp_path: Path, language: Language
 ) -> None:

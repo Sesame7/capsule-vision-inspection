@@ -1707,7 +1707,7 @@ width, and the tooltip and accessible name retain the full username and role.
 The main navigation language selector prefers 112 logical pixels and keeps
 enough room for its globe, current label and chevron. Short dropdown lists show
 all choices when space permits. Longer lists scroll and retain keyboard
-selection. The language selector keeps its native 68-language popup.
+selection. The language selector keeps its native 71-language popup.
 Pointer activation preserves focus and checked or selected state without
 leaving a keyboard focus outline. Tab traversal and arrow-key navigation show
 Qt's keyboard focus cue independently of selection.

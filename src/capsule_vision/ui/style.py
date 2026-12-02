@@ -270,16 +270,23 @@ class _PointerFocus(QObject):
         return False
 
 
+# Let Qt measure compact Lao labels with a font that includes their stacked marks.
+_LANGUAGE_FONT_FAMILIES = {
+    "lo": ("Lao UI", "Leelawadee UI", *Style.font_families),
+    "lzh": ("PMingLiU", "MingLiU", "SimSun", "serif"),
+}
+
+
 def set_window_language(window: QWidget, language: language_identity.Language) -> None:
     previous_direction = window.layoutDirection()
-    previous_face = bool(window.property("literaryChinese"))
+    previous_face = window.property("fontLanguage")
     set_window_direction(window, language)
-    literary = language == "lzh"
-    window.setProperty("literaryChinese", literary)
-    if previous_direction != window.layoutDirection() or previous_face != literary:
+    font_language = language if language in _LANGUAGE_FONT_FAMILIES else None
+    window.setProperty("fontLanguage", font_language)
+    if previous_direction != window.layoutDirection() or previous_face != font_language:
         theme: Theme = "light" if window.property("theme") == "light" else "dark"
         window.setStyleSheet(
-            stylesheet(theme, rtl=window.isRightToLeft(), literary=literary)
+            stylesheet(theme, rtl=window.isRightToLeft(), font_language=font_language)
         )
 
 
@@ -324,13 +331,13 @@ def apply_theme(widget: QWidget, theme: Theme) -> None:
         stylesheet(
             theme,
             rtl=widget.isRightToLeft(),
-            literary=bool(widget.property("literaryChinese")),
+            font_language=widget.property("fontLanguage"),
         )
     )
 
 
 def stylesheet(
-    theme: Theme = "dark", *, rtl: bool = False, literary: bool = False
+    theme: Theme = "dark", *, rtl: bool = False, font_language: str | None = None
 ) -> str:
     c = LIGHT if theme == "light" else DARK
     icons = (Path(__file__).parent / "icons").as_posix()
@@ -349,11 +356,9 @@ def stylesheet(
     )
     # Repolishing can replace a child's inherited family with the platform default.
     # Keep the shell font stack when measuring and painting navigation in either theme.
-    families = (
-        ("PMingLiU", "MingLiU", "SimSun", "serif") if literary else Style.font_families
-    )
+    families = _LANGUAGE_FONT_FAMILIES.get(font_language or "", Style.font_families)
     nav_fonts = ", ".join(f'"{name}"' for name in families)
-    face = f"font-family: {nav_fonts};" if literary else ""
+    face = f"font-family: {nav_fonts};" if font_language else ""
     evidence_fonts = ", ".join(f'"{name}"' for name in Style.font_families)
     return f"""
     QWidget {{ {face} color: {c.primary}; font-size: {Style.body}px; }}
