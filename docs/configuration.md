@@ -252,7 +252,7 @@ actually exits. Its presence alone does not indicate ownership.
 | --- | --- |
 | Guest | Browse workspaces, saved definitions, Batch/NG/Cycle records and current alarm status. Stop and Close. |
 | Operator | Select or prepare a saved Recipe, manage Batch selection/information and unbatched statistics, Start, Reset Fault, control Folder playback, connect/disconnect and request idle Basler preview. Review alarm history and export Production, Defect and Alarm PDFs. |
-| Engineer | Edit/save Recipes, geometry, sources and Communication. Manage Models and prepare caches, enumerate devices and tune measurements. Operate Diagnostics, PLC preview and Web. Review Run configuration and Audit revisions, review/export Audit records. |
+| Engineer | Edit/save Recipes, geometry, sources and Communication. Manage Models and prepare caches, enumerate devices and tune measurements. Operate Diagnostics, PLC preview and Web. Review Run configuration and Audit revisions, review/export Audit records, and electronically sign named Batch inspection summaries. |
 | Administrator | Manage accounts and authorize one eligible Operator for startup auto-login. |
 
 Authorization combines role, lifecycle and current session revision at command
@@ -262,7 +262,7 @@ Already admitted Runs keep their owner and Start Account. New authentication
 commits Last Login before publishing the session. Runtime account-store failure
 returns to Guest.
 
-Account schema 4 uses immutable account UUIDs and usernames (1–64 printable
+Account schema 5 adds optional Full name (up to 128 printable characters) to schema 4 in one transaction, preserving credentials and login metadata. Accounts use immutable UUIDs and usernames (1–64 printable
 characters, no edge whitespace, unique under Unicode casefold). Passwords are
 1–1024 UTF-8 bytes. PBKDF2-HMAC-SHA256 v1 uses a 16-byte salt and 32-byte
 digest. New verifiers use 600,000 iterations and stored verifiers accept
@@ -272,7 +272,7 @@ or offline resets use temporary credentials that require rotation before normal
 privileges. Creating or promoting an Administrator requires confirmation.
 Existing Administrators are protected
 from administrative resets, role changes and disabling. Self-change verifies the
-current password.
+current password. Administrators can edit other non-Administrator names in Manage Users. Each account can edit its own Full name from the account menu with its current password. Full name is required only for electronic signing.
 
 Auto-login is an explicit authorization for one enabled, password-rotated
 Operator. It is checked once at normal startup. Disablement, role change or an
@@ -295,7 +295,7 @@ uv run --no-sync python -m capsule_vision.application.account_maintenance --entr
 ## History storage
 
 Normal History uses SQLite schema 4 with its own writer and may have WAL/SHM
-sidecars. The separate Audit store accepts schema 4 only. A fresh Audit path
+sidecars. The separate Audit store accepts schema 5 only. A fresh Audit path
 with no retained SQLite sidecars starts a new store identity. An obsolete schema,
 an existing empty file or a failed integrity check makes Audit unavailable and
 requires explicit recovery.

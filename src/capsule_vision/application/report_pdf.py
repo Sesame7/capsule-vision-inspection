@@ -18,7 +18,9 @@ from reportlab.pdfgen.canvas import Canvas
 
 from capsule_vision.localization.languages import Language
 
+from .audit_presentation import disclosed_business_text
 from .defect_records import Category
+from .inspection_summary import ReviewSignature, display_value
 from .report_content import AuditReportRow, ReportData, Table, Value
 from .report_identification import ExportIdentification
 
@@ -88,13 +90,7 @@ def _glyphs() -> Mapping[int, int]:
 def _wrap(value: Value, width: float, size: float) -> list[str]:
     if value is None:
         return ["—"]
-    msg = (
-        value.strftime("%Y-%m-%d %H:%M:%S")
-        if isinstance(value, datetime)
-        else f"{value:.2%}"
-        if isinstance(value, float)
-        else str(value)
-    )
+    msg = display_value(value)
     lines: list[str] = []
     glyphs = _glyphs()
     for part in msg.splitlines() or [""]:
@@ -467,6 +463,7 @@ def write_pdf(
     cancel: Event,
     *,
     sample: bool = False,
+    review: ReviewSignature | None = None,
 ) -> None:
     """Render a report; sample marking is an explicit engineering-only opt-in."""
     _glyphs()
@@ -484,6 +481,8 @@ def write_pdf(
     for note in data.notes():
         pages.paragraph(note, gap=4)
     if data.scope == "batch":
+        if review is not None:
+            pages.paragraph(review.caption(language, disclose=disclosed_business_text))
         pages.signatures()
     data.check()
     pages.save()

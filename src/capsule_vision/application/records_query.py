@@ -199,7 +199,10 @@ def associated_audit(
                     ).fetchone()
                     is not None
                 )
-        elif op.action in ("batch.select", "batch.end") and record.outcome == "success":
+        elif (
+            op.action in ("batch.select", "batch.end", "batch.review")
+            and record.outcome == "success"
+        ):
             matches = scope.batch is not None and op.target == scope.batch
         elif (
             op.action == "batch.information"

@@ -150,6 +150,18 @@ def capture_report(
         db.execute("DETACH DATABASE report")
 
 
+BATCH_SELECT = """SELECT b.uuid,b.label,b.occurrences,b.positions,
+        i.product,i.specification,i.notes,t.first,t.last
+        FROM main.batches b LEFT JOIN main.batch_information i ON i.batch=b.uuid
+        LEFT JOIN main.batch_inspection_times t ON t.batch=b.uuid WHERE b.uuid=?"""
+RUNS_SELECT = """SELECT r.uuid,
+        row_number() OVER (ORDER BY started,r.rowid) AS number,
+        started,terminated,outcome,reporting_mode,uncertain OR r.uuid IS ? AS uncertain,
+        detail_expired,a.username,p.positions FROM main.runs r
+        LEFT JOIN main.run_start_accounts a ON a.run=r.uuid
+        LEFT JOIN main.run_positions p ON p.run=r.uuid WHERE r.batch=?"""
+
+
 def _capture(
     db: sqlite3.Connection, request: ReportRequest, now: float, loss_run: str | None
 ) -> None:
@@ -158,21 +170,13 @@ def _capture(
         (request.scope, now),
     )
     db.execute(
-        """CREATE TABLE report.batch AS SELECT b.uuid,b.label,b.occurrences,b.positions,
-        i.product,i.specification,i.notes,t.first,t.last
-        FROM main.batches b LEFT JOIN main.batch_information i ON i.batch=b.uuid
-        LEFT JOIN main.batch_inspection_times t ON t.batch=b.uuid WHERE b.uuid=?""",
+        "CREATE TABLE report.batch AS " + BATCH_SELECT,
         (request.batch,),
     )
     if not db.execute("SELECT 1 FROM report.batch").fetchone():
         raise ValueError("Production Batch unavailable")
     db.execute(
-        """CREATE TABLE report.runs AS SELECT r.uuid,
-        row_number() OVER (ORDER BY started,r.rowid) AS number,
-        started,terminated,outcome,reporting_mode,uncertain OR r.uuid IS ? AS uncertain,
-        detail_expired,a.username,p.positions FROM main.runs r
-        LEFT JOIN main.run_start_accounts a ON a.run=r.uuid
-        LEFT JOIN main.run_positions p ON p.run=r.uuid WHERE r.batch=?""",
+        "CREATE TABLE report.runs AS " + RUNS_SELECT,
         (loss_run, request.batch),
     )
     if request.scope == "defects":

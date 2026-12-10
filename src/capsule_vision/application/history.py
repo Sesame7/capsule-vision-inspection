@@ -43,7 +43,7 @@ from .alarm_records import AlarmEvent, AlarmQuery, AlarmRecord
 from .alarm_report import AlarmReportRequest
 from .alarm_report import capture as capture_alarm
 from .archive_links import PublishedImage
-from .audit import AuditRecord, AuditUnavailable
+from .audit import AuditRecord, AuditTrail, AuditUnavailable
 from .batch_records import BatchSelection
 from .batch_review import (
     BatchDetail,
@@ -56,6 +56,7 @@ from .batch_review import (
 from .history_findings import HistoryFinding as HistoryFinding
 from .history_findings import display_findings
 from .identity_models import IdentityError
+from .inspection_summary import InspectionSummary, ReviewSignature
 from .models import ApplicationStateError, ConfigurationIdentity
 from .records_query import BatchChoices, RecordsScope
 from .report_scope import HistoryQuery as HistoryQuery
@@ -1194,14 +1195,67 @@ class ProductionHistory:
         )
 
     def batch_detail(
-        self, batch: str, offset: int = 0, run_anchor: int | None = None
+        self,
+        batch: str,
+        offset: int = 0,
+        run_anchor: int | None = None,
+        *,
+        review_store: AuditTrail | None = None,
     ) -> Future[BatchDetail]:
         def read(db: sqlite3.Connection) -> BatchDetail:
             with self._lock:
                 loss = self._loss_run
+            db.execute("BEGIN")
             return batch_review.detail(db, batch, offset, loss, run_anchor)
 
-        return self._command(read, read_only=True)
+        if review_store is None or offset:
+            return self._command(read, read_only=True)
+
+        done: Future[BatchDetail] = Future()
+        done.set_running_or_notify_cancel()
+
+        def capture(db: sqlite3.Connection, candidate: bool) -> None:
+            detail = read(db)
+            if (
+                not candidate
+                or not detail.run_count
+                or detail.batch.recent_outcome == "open"
+            ):
+                done.set_result(detail)
+                return
+            summary = self._summary(db, batch)
+
+            def matched(result: Future[ReviewSignature | None]) -> None:
+                try:
+                    signature = result.result()
+                except AuditUnavailable:
+                    signature = None
+                except Exception as exc:
+                    done.set_exception(exc)
+                    return
+                done.set_result(replace(detail, review=signature))
+
+            # Ordinary Records browsing never waits for Audit on the History owner.
+            review_store.matching_review(summary).add_done_callback(matched)
+
+        def failed(request: Future[None]) -> None:
+            if (error := request.exception()) is not None:
+                done.set_exception(error)
+
+        def found(probe: Future[bool]) -> None:
+            try:
+                candidate = probe.result()
+            except AuditUnavailable:
+                candidate = False
+            except Exception as exc:
+                done.set_exception(exc)
+                return
+            self._command(
+                lambda db: capture(db, candidate), read_only=True
+            ).add_done_callback(failed)
+
+        review_store.has_batch_review(batch).add_done_callback(found)
+        return done
 
     def update_batch_information(
         self,
@@ -1226,6 +1280,34 @@ class ProductionHistory:
                     batch_review.save_information(db, batch, requested)
 
         return self._command(write, reserved=False)
+
+    def _summary(self, db: sqlite3.Connection, batch: str) -> InspectionSummary:
+        with self._lock:
+            loss = self._loss_run
+        return InspectionSummary.read(db, batch, loss)
+
+    def batch_summary(self, batch: str) -> Future[InspectionSummary]:
+        def read(db: sqlite3.Connection) -> InspectionSummary:
+            db.execute("BEGIN")
+            return self._summary(db, batch)
+
+        return self._command(read, read_only=True)
+
+    def admit_batch_review(
+        self, seen: InspectionSummary, publish: Callable[[], ReviewSignature]
+    ) -> Future[ReviewSignature]:
+        def check(db: sqlite3.Connection) -> ReviewSignature:
+            # Reserve the existing History writer through Audit admission. A Run
+            # or metadata edit can order before or after, never between these steps.
+            db.execute("BEGIN IMMEDIATE")
+            if (
+                not seen.reviewable
+                or self._summary(db, seen.batch).encode() != seen.encode()
+            ):
+                raise BatchInformationConflict("Batch summary changed; reopen Review")
+            return publish()
+
+        return self._command(check, read_only=True)
 
     def capture_report(
         self, batch: ReportRequest, snapshot: Path, cancel: Event

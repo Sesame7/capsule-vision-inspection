@@ -65,7 +65,17 @@ _ROLES = {
     Role.ENGINEER: "identity_engineer",
     Role.ADMINISTRATOR: "identity_administrator",
 }
-FormKind = Literal["login", "setup", "change", "rotate", "create", "reset", "recover"]
+FormKind = Literal[
+    "login",
+    "setup",
+    "change",
+    "rotate",
+    "create",
+    "reset",
+    "recover",
+    "name",
+    "own_name",
+]
 _AUTO_LOGIN_SHORT = {
     "identity_auto_login": "short_auto_login",
     "identity_set_auto_login": "short_set_auto_login",
@@ -126,6 +136,8 @@ class CredentialDialog(_AccountDialog):
         self.kind, self.account = kind, account
         self.title_key = {
             "recover": "identity_reset",
+            "name": "identity_full_name",
+            "own_name": "identity_full_name",
             "rotate": "identity_rotation_required",
         }.get(kind, f"identity_{kind}")
         self.revision = 0
@@ -134,7 +146,11 @@ class CredentialDialog(_AccountDialog):
         self.body.addLayout(self.form)
         self.fields: dict[str, QLineEdit] = {}
         keys = ["identity_new_password", "identity_confirm"]
-        if kind == "login":
+        if kind in ("name", "own_name"):
+            keys = ["identity_full_name"]
+            if kind == "own_name":
+                keys.append("identity_password")
+        elif kind == "login":
             keys = ["identity_username", "identity_password"]
         elif kind == "change":
             keys.insert(0, "identity_old_password")
@@ -149,7 +165,10 @@ class CredentialDialog(_AccountDialog):
         for key in keys:
             field = QLineEdit()
             field.setMinimumHeight(Style.touch)
-            if key != "identity_username":
+            if key == "identity_full_name":
+                field.setMaxLength(128)
+                field.setText(account.full_name if account else "")
+            elif key != "identity_username":
                 field.setEchoMode(QLineEdit.EchoMode.Password)
                 field.setMaxLength(1024)
             else:
@@ -233,7 +252,7 @@ class CredentialDialog(_AccountDialog):
     @Slot()
     def clear_secrets(self) -> None:
         for key, field in self.fields.items():
-            if key != "identity_username":
+            if key not in ("identity_username", "identity_full_name"):
                 field.clear()
 
     def present(self, language: Language) -> None:
@@ -279,6 +298,7 @@ class UsersDialog(_AccountDialog):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.resize(850, 500)
+        self.own_id: str | None = None
         self.accounts: tuple[Account, ...] = ()
         self.auto_login_account_id: str | None = None
         self._installed = False
@@ -367,6 +387,18 @@ class UsersDialog(_AccountDialog):
         self._action_grid.addWidget(self.account_actions, 0, 1)
         self._actions_wrapped = False
         self.body.addWidget(self.action_area)
+        profile = QHBoxLayout()
+        self.body.addLayout(profile)
+        name_button = QPushButton()
+        name_button.setMinimumHeight(Style.touch)
+        self.controls["identity_full_name"] = name_button
+        profile.addWidget(name_button)
+        self.name_value = QLabel()
+        self.name_value.setTextFormat(Qt.TextFormat.PlainText)
+        self.name_value.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        profile.addWidget(self.name_value, 1)
         self.body.addWidget(self.status)
         self.table.itemSelectionChanged.connect(self.selection_changed)
         for widget in (self.table.viewport(), self.action_area):
@@ -529,6 +561,14 @@ class UsersDialog(_AccountDialog):
             button.setEnabled(
                 not busy and (key in ("identity_create", "short_refresh") or editable)
             )
+        name = selected.full_name if selected else ""
+        self.name_value.setText(name)
+        self.name_value.setToolTip(name)
+        self.controls["identity_full_name"].setEnabled(
+            not busy
+            and selected is not None
+            and (editable or selected.account_id == self.own_id)
+        )
         self.controls["identity_disable"].setText(
             text(
                 "identity_disable"
@@ -803,6 +843,7 @@ class IdentityControls(QObject):
             ("identity_logout", self.logout),
             ("identity_switch", self.switch_user),
             ("identity_change", self.change_password),
+            ("identity_full_name", self._own_name),
             ("identity_manage", self.manage_users),
         ):
             action = self.menu.addAction("")
@@ -861,6 +902,11 @@ class IdentityControls(QObject):
                     and account is not None
                     and not snapshot.rotation_required
                 )
+                or (
+                    key == "identity_full_name"
+                    and account is not None
+                    and not snapshot.rotation_required
+                )
                 or (key == "identity_manage" and snapshot.role is Role.ADMINISTRATOR)
             )
             action.setEnabled(not self._closing and self.owner is not None)
@@ -884,7 +930,7 @@ class IdentityControls(QObject):
             # A password commit can advance this same session before queued delivery.
             if not (
                 form.busy
-                and form.kind in ("change", "rotate")
+                and form.kind in ("change", "rotate", "own_name")
                 and form.account
                 and account
                 and account.account_id == form.account.account_id
@@ -938,6 +984,21 @@ class IdentityControls(QObject):
             snapshot = self.owner.snapshot()
             self._open_form(
                 "rotate" if snapshot.rotation_required else "change", snapshot.account
+            )
+
+    def _own_name(self) -> None:
+        if (
+            self.owner is not None
+            and (account := self.owner.snapshot().account) is not None
+        ):
+            self._open_form("own_name", account)
+
+    def _edit_name(self) -> None:
+        account = self.users.selected() if self.users else None
+        if account is not None and self.owner is not None:
+            self._open_form(
+                "own_name" if account == self.owner.snapshot().account else "name",
+                account,
             )
 
     def _open_form(self, kind: FormKind, account: Account | None = None) -> None:
@@ -1016,6 +1077,17 @@ class IdentityControls(QObject):
                 return self._login_attempt
 
             self._request("credential", authenticate)
+        elif form.kind in ("name", "own_name") and form.account is not None:
+            account_id = form.account.account_id
+            self._request(
+                "credential",
+                lambda: owner.set_full_name(
+                    account_id,
+                    values["identity_full_name"],
+                    password=values.get("identity_password"),
+                    revision=form.revision,
+                ),
+            )
         elif form.kind == "setup":
             self._request(
                 "credential",
@@ -1096,6 +1168,9 @@ class IdentityControls(QObject):
         if self._pending is not None:
             return
         users = self.users = UsersDialog(self.window)
+        current = self.owner.snapshot().account
+        users.own_id = current.account_id if current else None
+        users.controls["identity_full_name"].clicked.connect(self._edit_name)
         users.present(self.language)
         users.finished.connect(self._users_finished)
         users.controls["identity_create"].clicked.connect(
@@ -1117,7 +1192,12 @@ class IdentityControls(QObject):
                 self.role_dialog.reject()
             if self.confirmation is not None:
                 self.confirmation.reject()
-            if self.form is not None and self.form.kind in ("create", "reset"):
+            if self.form is not None and self.form.kind in (
+                "create",
+                "reset",
+                "name",
+                "own_name",
+            ):
                 self.form.reject()
             self._invalidate()
             users.deleteLater()

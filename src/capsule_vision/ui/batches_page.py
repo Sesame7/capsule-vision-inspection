@@ -15,9 +15,11 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QDialog,
     QFrame,
     QHeaderView,
     QLabel,
+    QPushButton,
     QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
@@ -35,11 +37,14 @@ from capsule_vision.application.batch_review import (
     RunRow,
 )
 from capsule_vision.application.history import HistoryReader
+from capsule_vision.application.identity_models import Role
+from capsule_vision.application.inspection_summary import InspectionSummary
 from capsule_vision.application.models import PilotCounters
 from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .batch_signing import BatchSigningDialog
 from .direction import column_heading_alignment, technical_columns
 from .future_delivery import FutureDelivery
 from .history_event_table import RecordsPage, fit_record_columns, record_time
@@ -163,6 +168,12 @@ class BatchesPage(RecordsPage):
         self._error = ""
         self._disposed = False
         self._observed_run: str | None = None
+        self.signing: BatchSigningDialog | None = None
+        self._review_request: tuple[str, int] | None = None
+        self.review = QPushButton()
+        self.review.setMinimumHeight(Style.touch)
+        self.review.clicked.connect(self._review)
+        self.filter_bar.insertWidget(1, self.review)
         self.kind.hide()
         self.refresh_button.clicked.connect(self.refresh)
         self.newer.clicked.connect(lambda: self._turn(True))
@@ -203,6 +214,13 @@ class BatchesPage(RecordsPage):
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
             card.addWidget(label)
+        self.review_label = QLabel()
+        self.review_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.review_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        card.addWidget(self.review_label)
+        self.review_label.hide()
         self.metadata.installEventFilter(self)
         root.addWidget(self.metadata)
         self.set_language("zh")
@@ -235,7 +253,10 @@ class BatchesPage(RecordsPage):
         return super().eventFilter(watched, event)
 
     def set_language(self, language: Language) -> None:
+        if self.signing is not None and self.language != language:
+            self.signing.reject()
         self.language = language
+        self.review.setText(text("batch_review_action", language))
         self.navigation_language(language)
         self.table.setAccessibleName(text("records_batches", language))
         header = self.table.headerItem()
@@ -274,6 +295,8 @@ class BatchesPage(RecordsPage):
             self._render()
             return
         self._listing = True
+        self._metadata()
+        self.review.setEnabled(False)
         self._query_scope = self.scope
         self.selection_changed.emit()
         self.newer.setEnabled(False)
@@ -350,7 +373,13 @@ class BatchesPage(RecordsPage):
         for uid in (self._selected, self._expanded):
             if uid is not None and uid not in self._cache and uid not in self._errors:
                 self._reading = self._version, uid, 0
-                self._delivery.watch("detail", self.history.batch_detail(uid))
+                if self.app and self.app.history and self.app.identity:
+                    future = self.app.history.batch_detail(
+                        uid, review_store=self.app.identity.audit
+                    )
+                else:
+                    future = self.history.batch_detail(uid)
+                self._delivery.watch("detail", future)
                 return
         data = self._cache.get(self._expanded) if self._expanded is not None else None
         if (
@@ -368,6 +397,44 @@ class BatchesPage(RecordsPage):
     @Slot(str, object, object)
     def _completed(self, token: str, value: object, error: object) -> None:
         if self._disposed:
+            return
+        if token == "review":
+            request, self._review_request = self._review_request, None
+            if (
+                request is not None
+                and self.app
+                and self.app.history
+                and self.app.identity
+            ):
+                uid, revision = request
+                current = self.app.identity.snapshot()
+                if (
+                    self.selected_batch
+                    and uid == self.selected_batch[0]
+                    and revision == current.revision
+                    and current.permits(Role.ENGINEER)
+                ):
+                    if (
+                        isinstance(value, InspectionSummary)
+                        and value.reviewable
+                        and error is None
+                    ):
+                        dialog = self.signing = BatchSigningDialog(
+                            self.app.history,
+                            self.app.identity,
+                            value,
+                            revision,
+                            self.language,
+                            self,
+                        )
+                        dialog.finished.connect(self._review_finished)
+                        dialog.show()
+                    else:
+                        self._error = text(
+                            "history_unavailable" if error else "batch_review_changed",
+                            self.language,
+                        )
+            self._render()
             return
         if token.startswith("list/"):
             if token != f"list/{self._list_version}":
@@ -549,9 +616,60 @@ class BatchesPage(RecordsPage):
         self._metadata()
         self.refresh_state()
 
+    @Slot()
+    def _review(self) -> None:
+        if (
+            not self.app
+            or not self.app.history
+            or not self.app.identity
+            or self._review_request
+            or not self.selected_batch
+        ):
+            return
+        if self.signing is not None:
+            self.signing.raise_()
+            return
+        current = self.app.identity.snapshot()
+        if current.permits(Role.ENGINEER):
+            uid = self.selected_batch[0]
+            self._review_request = uid, current.revision
+            self.review.setEnabled(False)
+            self._delivery.watch("review", self.app.history.batch_summary(uid))
+
+    @Slot(int)
+    def _review_finished(self, result: int) -> None:
+        dialog, self.signing = self.signing, None
+        if dialog is not None:
+            dialog.deleteLater()
+        if not self._disposed and result == QDialog.DialogCode.Accepted:
+            self.refresh()
+        elif not self._disposed:
+            self.refresh_state()
+
     def refresh_state(
         self, snapshot: ProductionApplicationSnapshot | None = None
     ) -> None:
+        current = (
+            self.app.identity.snapshot() if self.app and self.app.identity else None
+        )
+        self.review.setVisible(bool(current and current.permits(Role.ENGINEER)))
+        if self.signing is not None and (
+            not current or self.signing.revision != current.revision
+        ):
+            self.signing.reject()
+        data = self.detail
+        self.review.setEnabled(
+            bool(
+                current
+                and current.permits(Role.ENGINEER)
+                and self.selected_batch
+                and data
+                and data.run_count
+                and data.batch.recent_outcome != "open"
+                and self.signing is None
+                and self._review_request is None
+            )
+        )
         if snapshot is None:
             if self.app is None:
                 return
@@ -568,7 +686,17 @@ class BatchesPage(RecordsPage):
             if data
             else ("", "", "")
         )
-        height = max(72, self.fontMetrics().lineSpacing() * 3 + 12)
+        review = data.review if data and not self._listing else None
+        caption = review.caption(self.language) if review else ""
+        self.review_label.setText(
+            self.review_label.fontMetrics().elidedText(
+                caption, Qt.TextElideMode.ElideRight, max(0, self.metadata.width() - 24)
+            )
+        )
+        self.review_label.setToolTip(caption)
+        self.review_label.setAccessibleName(caption)
+        self.review_label.setVisible(bool(review))
+        height = max(72, self.fontMetrics().lineSpacing() * (4 if review else 3) + 12)
         if self.metadata.height() != height:
             self.metadata.setFixedHeight(height)
         for label, key, value in zip(self.metadata_labels, _INFO, values, strict=True):
@@ -585,4 +713,6 @@ class BatchesPage(RecordsPage):
 
     def dispose(self) -> None:
         self._disposed = True
+        if self.signing is not None:
+            self.signing.reject()
         self._delivery.detach()

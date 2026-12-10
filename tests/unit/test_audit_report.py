@@ -104,6 +104,8 @@ def test_audit_action_captions_cover_all_recorded_codes(language: Language) -> N
         "session.auto_login": ("启动时自动登录", "Startup auto-login"),
         "session.logout": ("退出登录", "Logout"),
         "account.create": ("创建账户", "Create account"),
+        "account.full_name": ("姓名", "Full name"),
+        "batch.review": ("复核", "Review"),
         "account.enabled": ("更改账户状态", "Change account status"),
         "account.role": ("更改角色", "Change Role"),
         "account.change_password": ("修改密码", "Change Password"),
@@ -147,7 +149,7 @@ def test_audit_action_captions_cover_all_recorded_codes(language: Language) -> N
         "history.storage": ("生产历史存储异常", "Production History storage issue"),
         "preferences.save": ("保存应用首选项", "Save application preferences"),
     }
-    assert len(captions) == 37 and set(captions) == set(AUDIT_ACTIONS) | set(
+    assert len(captions) == 39 and set(captions) == set(AUDIT_ACTIONS) | set(
         ACTION_CAPTIONS
     )
     column = int(language == "en")

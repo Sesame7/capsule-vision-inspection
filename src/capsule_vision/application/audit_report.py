@@ -22,6 +22,7 @@ from .audit_presentation import (
     CONFIGURATION_ACTIONS,
     AuditChange,
     AuditDetailTable,
+    RecordedFields,
     action_caption,
     after_caption_key,
     before_caption_key,
@@ -44,6 +45,7 @@ from .audit_presentation import (
     disclosed_business_text as _business_text,
 )
 from .identity_models import Role
+from .inspection_summary import InspectionSummary, ReviewSignature
 from .records_query import RecordsScope, associated_audit
 
 if TYPE_CHECKING:
@@ -166,7 +168,8 @@ def capture(
             while True:
                 check()
                 rows = db.execute(
-                    "SELECT * FROM audit_records WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT 51",
+                    "SELECT cursor,actor_id,username,action,target,old_value,new_value,id,utc,outcome,completed,detail "
+                    "FROM audit_records WHERE (? IS NULL OR cursor<?) ORDER BY cursor DESC LIMIT 51",
                     (cursor, cursor),
                 ).fetchall()
                 if not rows:
@@ -251,6 +254,8 @@ def _target(entry: AuditRecord, language: Language) -> str:
             else "",
         }[op.action]
         return _business_text(label) or text("batch_id", language)
+    if op.action == "batch.review":
+        return _business_text(op.after) or text("batch_id", language)
     if op.action == "model.stage":
         return text("model", language)
     caption = _business_text(target_caption(entry, language, customer=True))
@@ -377,7 +382,7 @@ def _changes(action: str, value: str, language: Language) -> str:
             if sep and (approved := _approved_field(action, name, recorded, language)):
                 lines.append(" · ".join(approved))
         return "\n".join(lines)
-    if action in ("batch.select", "batch.end", "model.rename"):
+    if action in ("batch.select", "batch.end", "model.rename", "account.full_name"):
         return _business_text(value)
     if action in ("account.enabled", "communication.web_power"):
         key = _SWITCH.get(value)
@@ -506,6 +511,21 @@ def table(db: sqlite3.Connection, language: Language) -> Table:
             entry = record(row)
             op = entry.operation
             tables, detail = details(entry, language)
+            if op.action == "batch.review" and entry.outcome == "success":
+                summary = InspectionSummary.decode(row["signed_summary"])
+                signature = ReviewSignature(
+                    op.username, row["signer_full_name"], op.utc
+                )
+                detail = signature.caption(language, disclose=_business_text)
+                tables = (
+                    RecordedFields(
+                        (
+                            text("audit_field", language),
+                            text("report_summary", language),
+                        ),
+                        tuple(summary.detail_rows(language, disclose=_business_text)),
+                    ),
+                )
             yield AuditReportRow(
                 (
                     datetime.fromisoformat(op.utc).astimezone().replace(tzinfo=None),

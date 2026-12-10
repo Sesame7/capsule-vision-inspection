@@ -11,10 +11,12 @@ from threading import Event
 from capsule_vision.localization.languages import Language
 
 from .alarm_report import AlarmReportRequest
+from .audit import AuditUnavailable
 from .audit_report import AuditReportRequest
 from .audit_report import capture as capture_audit
 from .history import ProductionHistory
 from .identity import LocalIdentity
+from .inspection_summary import InspectionSummary
 from .report_identification import pdf_language
 from .report_scope import ReportRequest
 
@@ -68,7 +70,25 @@ def write_report(
                 try:
                     from .report_pdf import write_pdf
 
-                    write_pdf(db, staged, pdf_language(language), cancel)
+                    signature = None
+                    if (
+                        isinstance(batch, ReportRequest)
+                        and batch.scope == "batch"
+                        and identity is not None
+                    ):
+                        try:
+                            if identity.audit.has_batch_review(batch.batch).result():
+                                signature = identity.audit.matching_review(
+                                    InspectionSummary.read(db)
+                                ).result()
+                        except AuditUnavailable:
+                            pass  # Ordinary Production export remains available.
+                    if signature is None:
+                        write_pdf(db, staged, pdf_language(language), cancel)
+                    else:
+                        write_pdf(
+                            db, staged, pdf_language(language), cancel, review=signature
+                        )
                 except sqlite3.OperationalError:
                     _check_cancel(cancel)
                     raise

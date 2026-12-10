@@ -18,17 +18,18 @@ from .identity_models import (
     Role,
     SecurityStorageError,
     account_role,
+    checked_full_name,
     username_key,
 )
 from .passwords import PasswordVerifier
 
 APPLICATION_ID = 0x43564953
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 _COLUMNS = (
     "account_id, username, username_key, role, enabled, password_version, "
-    "iterations, salt, digest, last_login_utc, must_change_password"
+    "iterations, salt, digest, last_login_utc, must_change_password, full_name"
 )
-_SCHEMA = """
+_V4_SCHEMA = """
 CREATE TABLE accounts (
     account_id TEXT PRIMARY KEY NOT NULL,
     username TEXT NOT NULL,
@@ -43,6 +44,8 @@ CREATE TABLE accounts (
     must_change_password INTEGER NOT NULL DEFAULT 0 CHECK(must_change_password IN (0,1))
 );
 """
+_NAME_COLUMN = "full_name TEXT NOT NULL DEFAULT ''"
+_SCHEMA = _V4_SCHEMA.replace("\n);", ", " + _NAME_COLUMN + "\n);")
 _AUTO_LOGIN_SCHEMA = """
 CREATE TABLE auto_login (
     slot INTEGER PRIMARY KEY CHECK (slot = 1),
@@ -60,7 +63,7 @@ def _schema_text(sql: str) -> str:
 
 def _require_current_version(connection: sqlite3.Connection) -> None:
     version = connection.execute("PRAGMA user_version").fetchone()[0]
-    if version != _SCHEMA_VERSION:
+    if version not in (4, _SCHEMA_VERSION):
         raise SecurityStorageError(f"Unsupported account schema version {version}")
 
 
@@ -156,6 +159,12 @@ class AccountStore:
     def validate(self) -> None:
         with self.transaction():
             _require_current_version(self.connection)
+            if self.connection.execute("PRAGMA user_version").fetchone() == (4,):
+                self._validate_schema(legacy=True)
+                self.connection.execute(
+                    f"ALTER TABLE accounts ADD COLUMN {_NAME_COLUMN}"
+                )
+                self.connection.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
             self._validate_schema()
             # BEGIN IMMEDIATE alone can succeed on a read-only connection.
             # This requires write access while changing no rows or metadata.
@@ -163,7 +172,7 @@ class AccountStore:
                 "UPDATE accounts SET last_login_utc=last_login_utc WHERE 0"
             )
 
-    def _validate_schema(self) -> None:
+    def _validate_schema(self, *, legacy: bool = False) -> None:
         if self.connection.execute("PRAGMA application_id").fetchone()[
             0
         ] != APPLICATION_ID or self.connection.execute(
@@ -173,13 +182,14 @@ class AccountStore:
         columns: list[tuple[object, ...]] = self.connection.execute(
             "PRAGMA table_info(accounts)"
         ).fetchall()
-        if [row[1] for row in columns] != _COLUMNS.split(", "):
+        names = _COLUMNS.removesuffix(", full_name") if legacy else _COLUMNS
+        if [row[1] for row in columns] != names.split(", "):
             raise SecurityStorageError("Unsupported account schema")
         schema: list[tuple[object, ...]] = self.connection.execute(
             "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','view','trigger')"
         ).fetchall()
         expected = {
-            ("table", "accounts", _schema_text(_SCHEMA)),
+            ("table", "accounts", _schema_text(_V4_SCHEMA if legacy else _SCHEMA)),
             ("table", "auto_login", _schema_text(_AUTO_LOGIN_SCHEMA)),
         }
         actual = {
@@ -190,14 +200,14 @@ class AccountStore:
         if len(schema) != len(expected) or actual != expected:
             raise SecurityStorageError("Unsupported account schema")
         rows: list[tuple[object, ...]] = self.connection.execute(
-            f"SELECT {_COLUMNS} FROM accounts"
+            f"SELECT {names} FROM accounts"
         ).fetchall()
         for row in rows:
-            self.decode(row)
+            self.decode((*row, "") if legacy else row)
 
     @staticmethod
     def decode(row: tuple[object, ...]) -> tuple[Account, PasswordVerifier]:
-        if len(row) != 11:
+        if len(row) != 12:
             raise SecurityStorageError("Malformed account record")
         (
             identity,
@@ -211,6 +221,7 @@ class AccountStore:
             digest,
             login,
             rotate,
+            name_field,
         ) = row
         if not isinstance(identity, str) or not isinstance(name, str):
             raise SecurityStorageError("Malformed account identity")
@@ -220,7 +231,11 @@ class AccountStore:
         except ValueError, IdentityValidationError:
             raise SecurityStorageError("Malformed account identity") from None
         if (
-            not valid_identity
+            not isinstance(name_field, str)
+            or (name_field and not name_field.isprintable())
+            or name_field.strip() != name_field
+            or len(name_field) > 128
+            or not valid_identity
             or not valid_key
             or type(role) is not int
             or role not in (1, 2, 3)
@@ -235,7 +250,13 @@ class AccountStore:
         ):
             raise SecurityStorageError("Malformed account record")
         return Account(
-            identity, name, Role(role), bool(enabled), _login_time(login), bool(rotate)
+            identity,
+            name,
+            Role(role),
+            bool(enabled),
+            _login_time(login),
+            bool(rotate),
+            name_field,
         ), PasswordVerifier(version, iterations, salt, digest)
 
     def by_name(self, username: str) -> tuple[Account, PasswordVerifier] | None:
@@ -321,7 +342,7 @@ class AccountStore:
             if self.by_name(username) is not None:
                 raise AccountConflictError("Username already exists")
             self.connection.execute(
-                f"INSERT INTO accounts ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                f"INSERT INTO accounts ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     account.account_id,
                     username,
@@ -334,6 +355,7 @@ class AccountStore:
                     verifier.digest,
                     None,
                     int(account.must_change_password),
+                    account.full_name,
                 ),
             )
         return account
@@ -346,6 +368,7 @@ class AccountStore:
         enabled: bool | None = None,
         verifier: PasswordVerifier | None = None,
         temporary: bool = False,
+        full_name: str | None = None,
     ) -> Account:
         if role is not None:
             account_role(role)
@@ -360,10 +383,13 @@ class AccountStore:
                 enabled if enabled is not None else previous.enabled,
                 previous.last_login_utc,
                 previous.must_change_password if verifier is None else temporary,
+                previous.full_name
+                if full_name is None
+                else checked_full_name(full_name),
             )
             password = verifier or password
             self.connection.execute(
-                "UPDATE accounts SET role=?, enabled=?, password_version=?, iterations=?, salt=?, digest=?, must_change_password=? WHERE account_id=?",
+                "UPDATE accounts SET role=?, enabled=?, password_version=?, iterations=?, salt=?, digest=?, must_change_password=?, full_name=? WHERE account_id=?",
                 (
                     int(account.role),
                     int(account.enabled),
@@ -372,6 +398,7 @@ class AccountStore:
                     password.salt,
                     password.digest,
                     int(account.must_change_password),
+                    account.full_name,
                     account_id,
                 ),
             )

@@ -233,7 +233,7 @@ def test_rejected_write_rolls_back_head_and_facts(tmp_path: Path, stage: str) ->
     )
 
 
-@pytest.mark.parametrize("version", [0, 1, 2, 3, 5])
+@pytest.mark.parametrize("version", [0, 1, 2, 3, 4, 6])
 def test_other_schemas_are_refused_byte_for_byte(tmp_path: Path, version: int) -> None:
     path = tmp_path / "obsolete.sqlite3"
     with closing(sqlite3.connect(path)) as db, db:
@@ -308,7 +308,7 @@ def test_cli_read_only_checkpoints_never_overwrite_or_rebaseline(
     )
 
 
-@pytest.mark.parametrize(("main_version", "committed"), [(3, None), (4, 3), (3, 4)])
+@pytest.mark.parametrize(("main_version", "committed"), [(4, None), (5, 4), (4, 5)])
 def test_wal_version_and_original_files_are_preserved(
     tmp_path: Path, main_version: int, committed: int | None
 ) -> None:
@@ -321,7 +321,7 @@ def test_wal_version_and_original_files_are_preserved(
             db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
             db.execute(f"PRAGMA user_version={committed}")
     original = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
-    if committed == 4:
+    if committed == 5:
         assert verify_file(path, anchor) == anchor
     else:
         with pytest.raises(ValueError, match="Unsupported"):

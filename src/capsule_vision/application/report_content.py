@@ -16,6 +16,7 @@ from . import alarm_report, audit_report
 from .audit_presentation import AuditDetailTable
 from .batch_records import run_totals
 from .defect_records import Category
+from .inspection_summary import HEADERS, InspectionSummary
 from .models import PilotCounters, ProductionCounters
 
 type Value = str | int | float | datetime | None
@@ -39,17 +40,6 @@ class Table:
     emphasize_first: bool = False
 
 
-def _production_counts(totals: PilotCounters | None) -> Row:
-    if totals is None:
-        return (None, None, None, None)
-    return (
-        totals.inspected,
-        totals.channel_ok,
-        totals.channel_ng,
-        totals.channel_ok / totals.inspected if totals.inspected else None,
-    )
-
-
 class ReportData:
     def __init__(self, db: sqlite3.Connection, language: Language, cancel: Event):
         self.db, self.cancel = db, cancel
@@ -59,6 +49,7 @@ class ReportData:
         self.scope: str = self.meta["scope"]
         if self.scope not in ("batch", "defects", "audit", "alarm"):
             raise ValueError("Unsupported report scope")
+        self.summary: InspectionSummary | None = None
         self.title = self.t("customer_" + self.scope)
         self.batch: sqlite3.Row | None = None
         self.positions = PilotCounters()
@@ -78,6 +69,8 @@ class ReportData:
         self.batch = db.execute("SELECT * FROM batch").fetchone()
         if self.batch is None:
             raise ValueError("Production Batch unavailable")
+        if self.scope == "batch":
+            self.summary = InspectionSummary.read(db)
         self.positions = PilotCounters(**json.loads(self.batch["positions"]))
         self.occurrences = ProductionCounters(**json.loads(self.batch["occurrences"]))
         if self.scope == "defects":
@@ -163,6 +156,8 @@ class ReportData:
             return alarm_report.field_groups(self.db, self.language)
         if self.scope == "audit":
             return audit_report.field_groups(self.db, self.language)
+        if self.summary is not None:
+            return self.summary.field_groups(self.language)
         t = self.t
         left: list[tuple[str, Value]] = []
         right: list[tuple[str, Value]] = []
@@ -192,67 +187,14 @@ class ReportData:
             if not self.batch_complete and not self.categories:
                 yield t("customer_classification_unavailable")
             return
-        if not self.positions.batches_completed:
-            yield t("customer_statistics_unavailable")
-        flags = self.db.execute("""SELECT max(outcome='open'),max(uncertain),
-            sum(outcome='interrupted'),sum(outcome='fault'),
-            sum(username IS NULL) FROM runs""").fetchone()
-        for flag, key in zip(
-            flags[:2], ("report_in_progress", "run_uncertain_totals"), strict=True
-        ):
-            if flag:
-                yield t(key)
-        for n, key in zip(
-            flags[2:4], ("report_interrupted", "state_FAULT"), strict=True
-        ):
-            if n:
-                yield f"{t(key)}: {n} {t('report_runs')}"
-        if flags[4]:
-            yield t("customer_accounts_missing")
-        if any(
-            run_totals(saved, mode) is None
-            for saved, mode in self.db.execute(
-                "SELECT positions,reporting_mode FROM runs"
-            )
-        ):
-            yield t("run_statistics_unavailable")
-        if self.occurrences.technical_error_cycles:
-            yield t("customer_errors").format(
-                count=self.occurrences.technical_error_cycles
-            )
+        assert self.summary is not None
+        yield from self.summary.notices(self.language)
 
     def production_rows(self) -> Iterator[Row]:
-        batch = self.positions if self.positions.batches_completed else None
-        # Start, end and account describe individual Runs.
-        yield (
-            self.t("customer_batch_total"),
-            "",
-            "",
-            "",
-            *_production_counts(batch),
-        )
-        for r in self.db.execute("SELECT * FROM runs ORDER BY number"):
+        assert self.summary is not None
+        for row in self.summary.rows(self.language):
             self.check()
-            outcome = {
-                "open": "report_in_progress",
-                "stopped": None,
-                "interrupted": "report_interrupted",
-                "fault": "state_FAULT",
-            }[r["outcome"]]
-            label = f"{self.t('export_run')} {r['number']}"
-            if outcome:
-                label += " · " + self.t(outcome)
-            if r["uncertain"]:
-                label += "\n" + self.t("run_uncertain_totals")
-            yield (
-                label,
-                datetime.fromtimestamp(r["started"]),
-                datetime.fromtimestamp(r["terminated"])
-                if r["terminated"] is not None
-                else None,
-                r["username"],
-                *_production_counts(run_totals(r["positions"], r["reporting_mode"])),
-            )
+            yield row
 
     def tables(self) -> Iterator[Table]:
         if self.scope == "alarm":
@@ -265,19 +207,7 @@ class ReportData:
         else:
             yield Table(
                 self.t("report_summary"),
-                tuple(
-                    self.t(k)
-                    for k in (
-                        "batch_run",
-                        "report_started",
-                        "customer_end",
-                        "batch_start_account",
-                        "report_inspected",
-                        "ok",
-                        "ng",
-                        "report_pass_rate",
-                    )
-                ),
+                tuple(self.t(key) for key in HEADERS),
                 (140, 118, 118, 110, 74, 64, 64, 74),
                 self.production_rows(),
                 numeric_columns=(4, 5, 6, 7),

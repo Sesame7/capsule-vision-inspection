@@ -63,6 +63,7 @@ PRIORITY_UI_LANGUAGES = (
 )
 
 IDENTITY_UI_KEYS = {
+    "identity_full_name",
     "identity_setup",
     "identity_create_admin",
     "identity_rotation_required",
@@ -125,6 +126,8 @@ IDENTITY_UI_KEYS = {
 # Untranslated optional entries used outside the covered Qt workflows, including
 # report-only text, and compact captions chosen only by the base UI languages.
 ENGLISH_FALLBACK_KEYS = {
+    "batch_review_name_required",
+    "batch_review_changed",
     "alarm_current",
     "alarm_enable_tip",
     "alarm_raw_bit",
@@ -970,7 +973,7 @@ def test_maintained_translation_coverage_has_only_reviewed_exceptions() -> None:
         - TECHNICAL_TOKEN_KEYS
         - OPTIONAL_NATIVE_KEYS
     )
-    assert len(maintained) == 745
+    assert len(maintained) == 749
     assert {"records_ng_capsules", "previous_capsule", "next_capsule"} <= maintained
     groups = (
         (OPERATIONAL_UI_KEYS, OPERATIONAL_REVIEW_BY_LANGUAGE, 75),
@@ -1436,7 +1439,7 @@ def test_new_catalogs_use_the_requested_writing_systems() -> None:
 
 def test_language_identities_and_current_catalog_coverage() -> None:
     assert get_args(Language.__value__) == LANGUAGES == tuple(EXPECTED_LANGUAGE_NAMES)
-    assert len(STRINGS) == 850
+    assert len(STRINGS) == 856
     assert LANGUAGE_NAMES == EXPECTED_LANGUAGE_NAMES
     assert set(LANGUAGE_LABELS) == set(LANGUAGES)
     assert (

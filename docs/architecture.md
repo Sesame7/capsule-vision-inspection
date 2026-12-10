@@ -209,6 +209,8 @@ Production and Defect PDFs are manual exports of the whole persisted Batch,
 including its Runs. Select a Batch in Batches or a rejected capsule with a
 stored Batch association in NG. Filtered final-OK rows cannot start an export.
 Cycles and portable Records are review-only.
+
+In Records → Batches, Engineers and Administrators can review a named Batch once all its Runs have settled. The dialog presents the Production summary, including uncertain counts and unavailable values. Signing means “Batch inspection summary reviewed”. Production, configuration and ordinary export remain independent of review.
 Inspected is OK + NG, excluding EMPTY. Pass Rate is OK / Inspected and is
 unavailable for a zero denominator. Defect classification requires evidence
 from every member of the attributed group (one or four). A final-NG position
@@ -224,7 +226,7 @@ publication. Audit and History each freeze their own evidence independently.
 Cancellation or failure preserves the destination. Customer PDFs
 omit credentials, internal IDs, endpoints, technical paths and hashes. The
 workstation label identifies the exporting installation. A report reference or
-paper signature field supplies no electronic approval.
+paper signature field supplies no electronic approval. A Production PDF includes the latest verified electronic review matching its exact business content alongside the handwritten fields.
 [Permissions](configuration.md#local-accounts) · [Portable review](configuration.md#portable-history-review)
 
 ## Audit Trail
@@ -250,11 +252,13 @@ configuration fields, using recorded Recipe, camera, channel and parameter
 identities. Success shows After. Other outcomes show Requested. A missing or
 unreadable source is identified beside the available values. Operations without
 a configuration revision use their recorded summary. Audit PDFs use the bounded
-summary fields for all operations. Revisions and Audit records have no automatic expiry.
+summary fields for configuration changes. Revisions and Audit records have no automatic expiry.
 
-Each schema 4 store has a random identity. Its SHA-256 chain starts with that
+Each electronic review verifies the current personal account’s username and password without signing in. History rechecks the displayed summary at admission. Audit atomically records the canonical versioned summary, its SHA-256, the account ID, username, full name, time and fixed review meaning with its successful operation. Batch details match the current content. Audit retains every signed snapshot after later Runs, account edits or detail expiry and can export its business fields.
+
+Each schema 5 store has a random identity. Its SHA-256 chain starts with that
 identity and orders facts by append sequence. An intent covers every operation
-field and the presence and full contents of its configuration revision. A
+field and the presence and full contents of its configuration revision or signed Batch review. A
 completion adds its operation ID, time, outcome and detail. Each link includes
 the previous digest and uses versioned, typed, length-prefixed fields. The owner
 commits each fact and the chain head in one SQLite transaction. On open it
@@ -263,7 +267,7 @@ A failed check uses the existing Audit-unavailable behavior.
 
 An independently retained checkpoint anchors a verified prefix. A consistent
 rollback or rewrite can pass local verification alone. Changes made while the
-store is open are checked by the next full verification.
+store is open are checked by the next full verification. Signing and review lookups also reverify after an external database commit.
 [Offline verification](configuration.md#offline-audit-verification)
 
 Authentication, actual Start/Stop, Batch selection, statistics clearing and Recipe

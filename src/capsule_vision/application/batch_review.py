@@ -5,6 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from .batch_records import run_totals
+from .inspection_summary import ReviewSignature
 from .models import PilotCounters
 from .records_query import RUN_OVERLAP
 
@@ -124,6 +125,7 @@ class BatchDetail:
     expired: bool
     offset: int
     run_anchor: int
+    review: ReviewSignature | None = None
 
 
 def initialize(db: sqlite3.Connection) -> None:

@@ -1,4 +1,4 @@
-"""Schema 4. One ordered SHA-256 chain for intents (including revisions) and completions."""
+"""Schema 5. One SHA-256 chain for intents, their attached evidence, and completions."""
 
 import re
 import sqlite3
@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 from uuid import uuid4
 
+from .inspection_summary import MEANING, InspectionSummary, content_digest
+
 REVISION_ARTIFACTS = {
     "recipe.save": "recipe",
     "vision.layout": "machine",
@@ -21,11 +23,34 @@ REVISION_ARTIFACTS = {
     "communication.save": "communication",
 }
 OP_COLUMNS = "id,utc,actor_id,username,action,target,old_value,new_value"
+REVIEW_COLUMNS = "sha256,content,full_name,meaning"
 REV_COLUMNS = (
     "artifact,resource,sha256,content,before_state,before_sha256,before_content"
 )
 _DOMAIN = b"capsule-vision/audit-chain/v1\x00"
 type Value = str | bytes | int | None
+
+
+class StoredReview(NamedTuple):
+    sha256: str
+    content: bytes
+    full_name: str
+    meaning: str
+
+    def verify(self, target: str) -> InspectionSummary:
+        if (
+            content_digest(self.content) != self.sha256
+            or self.meaning != MEANING
+            or not self.full_name.strip()
+        ):
+            raise ValueError("Invalid electronic review evidence")
+        try:
+            summary = InspectionSummary.decode(self.content)
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise ValueError("Malformed signed Batch summary") from exc
+        if summary.batch != target:
+            raise ValueError("Electronic review Batch mismatch")
+        return summary
 
 
 class StoredRevision(NamedTuple):
@@ -169,8 +194,8 @@ def _snapshot(path: Path) -> Generator[tuple[sqlite3.Connection, bool]]:
 
 
 def require_schema(db: sqlite3.Connection) -> None:
-    if db.execute("PRAGMA user_version").fetchone() != (4,):
-        raise ValueError("Unsupported audit database; schema 4 required")
+    if db.execute("PRAGMA user_version").fetchone() != (5,):
+        raise ValueError("Unsupported audit database; schema 5 required")
 
 
 def check_before_open(path: Path) -> None:
@@ -210,7 +235,14 @@ def create_schema(db: sqlite3.Connection) -> None:
             BEGIN SELECT RAISE(ABORT,'Immutable configuration revision'); END""",
         """CREATE TABLE audit_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),
             store_id TEXT NOT NULL, sequence INTEGER NOT NULL, digest TEXT NOT NULL) STRICT""",
-        "PRAGMA user_version=4",
+        """CREATE TABLE batch_reviews(id TEXT PRIMARY KEY REFERENCES operations(id),
+            sha256 TEXT NOT NULL, content BLOB NOT NULL, full_name TEXT NOT NULL, meaning TEXT NOT NULL) STRICT""",
+        "CREATE INDEX review_digest ON batch_reviews(sha256)",
+        """CREATE TRIGGER review_immutable_update BEFORE UPDATE ON batch_reviews
+            BEGIN SELECT RAISE(ABORT,'Immutable Batch review'); END""",
+        """CREATE TRIGGER review_immutable_delete BEFORE DELETE ON batch_reviews
+            BEGIN SELECT RAISE(ABORT,'Immutable Batch review'); END""",
+        "PRAGMA user_version=5",
     ):
         db.execute(sql)
     start = Checkpoint.genesis(uuid4().hex)
@@ -234,8 +266,12 @@ def _head(db: sqlite3.Connection) -> Checkpoint:
 
 
 def intent_fields(
-    operation: tuple[str, ...], revision: StoredRevision | None
+    operation: tuple[str, ...],
+    revision: StoredRevision | None,
+    review: StoredReview | None = None,
 ) -> tuple[Value, ...]:
+    if review is not None:
+        return (*operation, "batch-review-v1", *review)
     return (
         (*operation, "revision", *revision)
         if revision is not None
@@ -271,7 +307,7 @@ def append_link(
 def verify(db: sqlite3.Connection, expected: Checkpoint | None = None) -> Checkpoint:
     """Walk every fact in a single SQLite snapshot, retaining only the current entries."""
     require_schema(db)
-    # Only these four strict tables define the facts covered by encoding v1.
+    # Verify the complete inventory before reading the versioned facts.
     tables = db.execute(
         "SELECT name,type,ncol,strict FROM pragma_table_list "
         "WHERE schema='main' AND name NOT GLOB 'sqlite_*'"
@@ -281,8 +317,9 @@ def verify(db: sqlite3.Connection, expected: Checkpoint | None = None) -> Checkp
         ("completions", "table", 6, 1),
         ("configuration_revisions", "table", 8, 1),
         ("audit_state", "table", 4, 1),
+        ("batch_reviews", "table", 5, 1),
     }:
-        raise ValueError("Unexpected Audit schema 4 tables or fields")
+        raise ValueError("Unexpected Audit schema 5 tables or fields")
     head = _head(db)
     current = Checkpoint.genesis(head.store_id)
     if expected is not None and (
@@ -297,6 +334,11 @@ def verify(db: sqlite3.Connection, expected: Checkpoint | None = None) -> Checkp
         "SELECT 1 FROM configuration_revisions r LEFT JOIN operations o USING(id) WHERE o.id IS NULL LIMIT 1"
     ).fetchone():
         raise ValueError("Orphaned Audit configuration revision")
+    if db.execute("""SELECT 1 FROM batch_reviews b LEFT JOIN operations o USING(id)
+            LEFT JOIN completions c USING(id) WHERE o.action IS NOT 'batch.review' OR c.outcome IS NOT 'success'
+            UNION ALL SELECT 1 FROM operations o JOIN completions c USING(id)
+            LEFT JOIN batch_reviews b USING(id) WHERE o.action='batch.review' AND c.outcome='success' AND b.id IS NULL LIMIT 1""").fetchone():
+        raise ValueError("Missing or unassociated electronic review")
     with ExitStack() as cursors:
         intents = cursors.enter_context(
             closing(
@@ -305,7 +347,9 @@ def verify(db: sqlite3.Connection, expected: Checkpoint | None = None) -> Checkp
                     + ",o.".join(OP_COLUMNS.split(","))
                     + ",r."
                     + ",r.".join(REV_COLUMNS.split(","))
-                    + " FROM operations o LEFT JOIN configuration_revisions r USING(id) ORDER BY o.sequence"
+                    + ",b."
+                    + ",b.".join(REVIEW_COLUMNS.split(","))
+                    + " FROM operations o LEFT JOIN configuration_revisions r USING(id) LEFT JOIN batch_reviews b USING(id) ORDER BY o.sequence"
                 )
             )
         )
@@ -324,12 +368,15 @@ def verify(db: sqlite3.Connection, expected: Checkpoint | None = None) -> Checkp
                 raise ValueError("Audit chain sequence gap or duplicate")
             if kind == "intent":
                 revision = (
-                    StoredRevision(*values[8:]) if values[8] is not None else None
+                    StoredRevision(*values[8:15]) if values[8] is not None else None
                 )
                 if revision is not None:
                     revision.check_association(values[4], values[5])
                     revision.verify_content()
-                fields = intent_fields(tuple(values[:8]), revision)
+                review = StoredReview(*values[15:]) if values[15] is not None else None
+                if review is not None:
+                    review.verify(values[5])
+                fields = intent_fields(tuple(values[:8]), revision, review)
             else:
                 if values[-1] is None or values[-1] >= sequence:
                     raise ValueError("Audit completion has no preceding intent")

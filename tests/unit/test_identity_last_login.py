@@ -205,12 +205,12 @@ def test_interrupted_commit_checks_version_before_rollback(
     assert all(p.is_file() for p in account_db.parent.iterdir())
 
 
-def test_new_store_is_v4_without_a_login_or_guest_record(tmp_path: Path) -> None:
+def test_new_store_is_v5_without_a_login_or_guest_record(tmp_path: Path) -> None:
     path = tmp_path / "data/security.sqlite3"
     admin = initialize_administrator(path, "Admin", SECRET)
     assert admin.last_login_utc is None
     with closing(sqlite3.connect(path)) as connection, connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (4,)
+        assert connection.execute("PRAGMA user_version").fetchone() == (5,)
         assert connection.execute("SELECT * FROM auto_login").fetchall() == []
         assert connection.execute(
             "SELECT username, last_login_utc FROM accounts"

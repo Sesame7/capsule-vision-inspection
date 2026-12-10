@@ -610,3 +610,69 @@ def test_stale_child_reads_collapse_and_close_do_not_change_context(
         page.dispose()
         page.close()
         close(app)
+
+
+def test_optional_review_credentials_and_stale_dialog(
+    tmp_path: Path, qapp: QApplication
+) -> None:
+    startup = authenticated_startup(saved_data(tmp_path), select_basler_batch=False)
+    app = startup.application
+    identity, history = app.identity, app.history
+    assert identity and history
+    page = BatchesPage(app)
+    try:
+        current = identity.snapshot()
+        assert current.account
+        operator = provision_account(identity, "Line", Role.OPERATOR, TEST_PASSWORD)
+        batch = history.select_batch("Review-A").result(WAIT)
+        assert batch
+        history.start_run(batch.uuid, "run-a", RECIPE, None).result(WAIT)
+        page.set_language("en")
+        page.show()
+        page.refresh()
+        until(lambda: page.detail is not None)
+        assert page.review.isVisible() and not page.review.isEnabled()
+        history.finish_run("run-a", "stopped", True).result(WAIT)
+        page.refresh()
+        until(page.review.isEnabled)
+        page.review.click()
+        until(lambda: page.signing is not None)
+        missing = page.signing
+        assert missing and not missing.sign.isEnabled()
+        assert text("batch_review_name_required", "en") == missing.status.text()
+        missing.reject()
+        identity.set_full_name(
+            current.account.account_id, "Casey Doe", password=TEST_PASSWORD
+        ).result(WAIT)
+        page.review.click()
+        until(lambda: page.signing is not None)
+        dialog = page.signing
+        assert dialog and dialog.sign.isEnabled()
+        dialog.username.setText("TestAdmin")
+        dialog.password.setText("wrong")
+        dialog.sign.click()
+        until(lambda: dialog.status.text() == text("identity_invalid", "en"))
+        assert not dialog.password.text()
+        identity.login(operator.username, TEST_PASSWORD).result(WAIT)
+        page.refresh_state()
+        assert page.signing is None and not page.review.isVisible()
+        identity.login("TestAdmin", TEST_PASSWORD).result(WAIT)
+        page.refresh_state()
+        page.review.click()
+        until(lambda: page.signing is not None)
+        final = page.signing
+        assert final
+        final.username.setText("TestAdmin")
+        final.password.setText(TEST_PASSWORD)
+        final.sign.click()
+        until(
+            lambda: (
+                page.signing is None
+                and page.review_label.isVisible()
+                and "Casey Doe" in page.review_label.accessibleName()
+            )
+        )
+    finally:
+        page.dispose()
+        page.close()
+        close(app)

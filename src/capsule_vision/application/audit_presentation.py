@@ -26,6 +26,8 @@ ACTION_CAPTIONS = {
     "session.logout": "identity_logout",
     "account.create": "identity_create",
     "account.role": "identity_change_role",
+    "account.full_name": "identity_full_name",
+    "batch.review": "batch_review_action",
     "account.change_password": "identity_change",
     "account.reset_password": "identity_reset",
     "account.set_auto_login": "identity_set_auto_login",
@@ -54,7 +56,9 @@ def action_caption(
     short = ACTION_CAPTIONS.get(action)
     if action == "account.enabled" and operation.after in ("True", "False"):
         short = "identity_enable" if operation.after == "True" else "identity_disable"
-    if short and (not tooltip or short.startswith("identity_")):
+    if short and (
+        not tooltip or short.startswith("identity_") or action == "batch.review"
+    ):
         return audit_text(short, language)
     if action in AUDIT_ACTIONS:
         return audit_text(action, language)
@@ -871,6 +875,8 @@ def target_caption(
         return audit_text(_TARGET_CATEGORIES[action], language)
     if action in ("plc.write", "communication.web_power"):
         return "PLC" if action == "plc.write" else "Web"
+    if action == "batch.review":
+        return readable_value(op.after) or text("batch_id", language)
     if action in ("batch.select", "batch.end"):
         label = op.after if action == "batch.select" else op.before
         return readable_value(label) or target or text("batch_id", language)
@@ -888,7 +894,13 @@ def target_caption(
         if (
             (approved or customer)
             and record.outcome == "success"
-            and action in ("account.role", "account.enabled", "account.reset_password")
+            and action
+            in (
+                "account.role",
+                "account.enabled",
+                "account.reset_password",
+                "account.full_name",
+            )
         ):
             # The account owner records the committed target name here.
             name = disclosed_business_text(record.detail)

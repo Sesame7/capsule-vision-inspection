@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from queue import Full, Queue
 from threading import Event, Lock, Thread, current_thread
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from capsule_vision.diagnostics import RuntimeDiagnostics
@@ -32,6 +33,7 @@ from .identity_models import (
     AuthenticationError,
     AuthorizationError,
     IdentityError,
+    IdentityValidationError,
     PasswordReuseError,
     Role,
     SecurityBusyError,
@@ -40,8 +42,10 @@ from .identity_models import (
     SessionSnapshot,
     StaleSessionError,
     StorageState,
+    checked_full_name,
     username_key,
 )
+from .inspection_summary import InspectionSummary, ReviewSignature
 from .passwords import (
     WORK_FACTOR,
     PasswordVerifier,
@@ -49,6 +53,9 @@ from .passwords import (
     password_bytes,
     verify_password,
 )
+
+if TYPE_CHECKING:
+    from .history import ProductionHistory
 
 
 def _storage_issue(error: BaseException) -> str:
@@ -549,6 +556,90 @@ class LocalIdentity:
             confirmed=role is not Role.ADMINISTRATOR or confirm_administrator is True,
         )
 
+    def set_full_name(
+        self,
+        account_id: str,
+        value: str,
+        *,
+        password: str | None = None,
+        revision: int | None = None,
+    ) -> Future[Account]:
+        value = checked_full_name(value)
+        return self._mutate(
+            "account.full_name",
+            account_id,
+            value,
+            None,
+            lambda store, _: store.update(account_id, full_name=value),
+            revision=revision,
+            self_password=password,
+        )
+
+    def sign_batch(
+        self,
+        history: ProductionHistory,
+        seen: InspectionSummary,
+        username: str,
+        password: str,
+        *,
+        revision: int,
+    ) -> Future[ReviewSignature]:
+        password_bytes(password)
+        with self.admission(Role.ENGINEER, revision) as session:
+            self._admission()
+
+            def authenticate() -> None:
+                with self.admission(Role.ENGINEER, revision, action="") as current:
+                    actor = current.account
+                    assert actor is not None
+                account, verifier = self._available().by_id(actor.account_id)
+                valid = verify_password(password, verifier)
+                if (
+                    not valid
+                    or username_key(username) != username_key(account.username)
+                    or not account.enabled
+                ):
+                    self.audit.record(
+                        AuditOperation.by(session, "batch.review", seen.batch), "denied"
+                    )
+                    raise AuthenticationError("Invalid username or password")
+                if (
+                    account != actor
+                    or account.role < Role.ENGINEER
+                    or account.must_change_password
+                ):
+                    raise AuthorizationError("Account changed; sign in again")
+                if not account.full_name:
+                    raise IdentityValidationError("Full name required for signing")
+
+            credential = self._enqueue(authenticate)
+
+        done: Future[ReviewSignature] = Future()
+        done.set_running_or_notify_cancel()
+
+        def publish() -> ReviewSignature:
+            return self.audit.append_signed_review(
+                seen, lambda: self.admission(Role.ENGINEER, revision, action="")
+            ).result()  # History owner, at the freshness boundary.
+
+        def completed(result: Future[ReviewSignature]) -> None:
+            try:
+                signature = result.result()
+            except Exception as exc:
+                done.set_exception(exc)
+            else:
+                done.set_result(signature)
+
+        def authenticated(result: Future[None]) -> None:
+            try:
+                result.result()
+                history.admit_batch_review(seen, publish).add_done_callback(completed)
+            except Exception as exc:
+                done.set_exception(exc)
+
+        credential.add_done_callback(authenticated)
+        return done
+
     def set_enabled(
         self, account_id: str, enabled: bool, *, revision: int | None = None
     ) -> Future[Account]:
@@ -620,14 +711,19 @@ class LocalIdentity:
         *,
         revision: int | None,
         confirmed: bool = True,
+        self_password: str | None = None,
     ) -> Future[Account]:
         if password is not None:
             password_bytes(password)
+        if self_password is not None:
+            password_bytes(self_password)
         with self._lock:
             self._admission()
             ticket = self._session.revision if revision is None else revision
             try:
-                self._actor(ticket, administrator=True)
+                actor = self._actor(ticket, administrator=self_password is None)
+                if self_password is not None and actor.account_id != target:
+                    raise AuthorizationError("Only the current account can self-edit")
                 if not confirmed:
                     raise AuthorizationError("Confirm granting Administrator access")
             except IdentityError as exc:
@@ -643,15 +739,24 @@ class LocalIdentity:
             def execute() -> Account:
                 try:
                     with self._lock:
-                        self._actor(ticket, administrator=True)
+                        self._actor(ticket, administrator=self_password is None)
                     before = ""
                     if action != "account.create":
-                        previous, _ = self._available().by_id(target)
-                        if previous.role is Role.ADMINISTRATOR:
+                        previous, stored_password = self._available().by_id(target)
+                        if self_password is not None and not verify_password(
+                            self_password, stored_password
+                        ):
+                            raise AuthenticationError("Invalid username or password")
+                        if (
+                            previous.role is Role.ADMINISTRATOR
+                            and self_password is None
+                        ):
                             raise AuthorizationError(
                                 "Administrator accounts are protected"
                             )
-                        if action == "account.role":
+                        if action == "account.full_name":
+                            before = previous.full_name
+                        elif action == "account.role":
                             before = previous.role.name
                         elif action == "account.enabled":
                             before = str(previous.enabled)
@@ -667,8 +772,10 @@ class LocalIdentity:
                 try:
                     verifier = hash_password(password) if password is not None else None
                     with self._lock:
-                        self._actor(ticket, administrator=True)
+                        self._actor(ticket, administrator=self_password is None)
                         result = operation(self._available(), verifier)
+                        if self_password is not None:
+                            self._publish(result)
                 except Exception as exc:
                     self.audit.complete(op, error_outcome(exc), type(exc).__name__)
                     raise

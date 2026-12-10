@@ -14,6 +14,7 @@ from capsule_vision.application.audit import (
 )
 from capsule_vision.application.audit_presentation import (
     CONFIGURATION_ACTIONS,
+    RecordedFields,
     action_caption,
     after_caption_key,
     before_caption_key,
@@ -32,6 +33,7 @@ from capsule_vision.application.configuration_changes import CompleteChanges
 from capsule_vision.application.history import ProductionHistory
 from capsule_vision.application.identity import LocalIdentity
 from capsule_vision.application.identity_models import IdentityError, Role
+from capsule_vision.application.inspection_summary import SignedSummary
 from capsule_vision.application.records_query import RecordsScope, scoped_audit_page
 from capsule_vision.localization.audit_wording import audit_text, has_approved_wording
 from capsule_vision.localization.catalog import text
@@ -70,6 +72,7 @@ class AuditPage(HistoryEventTable):
         self.rows: tuple[AuditRecord, ...] = ()
         self._token = 0
         self._detail_key = ""
+        self._signed: SignedSummary | None = None
         self._revision_detail: CompleteChanges | None = None
         self._detail_unavailable = False
         self._revision: int | None = None
@@ -99,6 +102,7 @@ class AuditPage(HistoryEventTable):
         self._revision = None
         self._detail_key = ""
         self._revision_detail = None
+        self._signed = None
         self._reading = False
         self._read_error = ""
         self.rows = ()
@@ -214,6 +218,7 @@ class AuditPage(HistoryEventTable):
             self._revision_detail = (
                 result if isinstance(result, CompleteChanges) else None
             )
+            self._signed = result if isinstance(result, SignedSummary) else None
             self._detail_unavailable = error is not None
             self.refresh_status()
             self._details()
@@ -316,7 +321,16 @@ class AuditPage(HistoryEventTable):
             self._detail_key = key
             self._revision_detail = None
             self._detail_unavailable = False
-            if op.action in REVISION_ARTIFACTS:
+            self._signed = None
+            if op.action == "batch.review" and record.outcome == "success":
+                try:
+                    self._delivery.watch(
+                        key, self.identity.audit.signed_summary(op.id, self._revision)
+                    )
+                except IdentityError:
+                    self.clear()
+                    return
+            elif op.action in REVISION_ARTIFACTS:
                 try:
                     future = self.identity.audit.revision_detail(op, self._revision)
                 except IdentityError:
@@ -330,6 +344,42 @@ class AuditPage(HistoryEventTable):
                 (("reasons", reason),),
                 caption=audit_text,
             )
+            return
+        if op.action == "batch.review" and record.outcome == "success":
+            signed = self._signed
+            if signed is None:
+                self.show_details(
+                    self.language,
+                    (),
+                    notices=(
+                        text(
+                            "history_unavailable"
+                            if self._detail_unavailable
+                            else "history_loading",
+                            self.language,
+                        ),
+                    ),
+                )
+            else:
+                rows = (
+                    *signed.summary.detail_rows(self.language),
+                    ("SHA-256", signed.digest),
+                    (text("records_account_id", self.language), op.actor_id),
+                )
+                self.show_details(
+                    self.language,
+                    (),
+                    notices=(signed.signature.caption(self.language),),
+                    tables=(
+                        RecordedFields(
+                            (
+                                text("audit_field", self.language),
+                                text("report_summary", self.language),
+                            ),
+                            rows,
+                        ),
+                    ),
+                )
             return
         if op.action in CONFIGURATION_ACTIONS:
             config = configuration_details(

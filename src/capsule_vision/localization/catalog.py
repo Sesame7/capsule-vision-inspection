@@ -279,6 +279,18 @@ STRINGS: dict[str, tuple[str, str]] = {
     ),
     "batch_inspection_span": ("检测时段", "Inspection span"),
     "batch_start_account": ("启动账户", "Start Account"),
+    "identity_full_name": ("姓名", "Full name"),
+    "batch_review_action": ("复核", "Review"),
+    "batch_review_sign": ("签署复核", "Sign review"),
+    "batch_review_meaning": ("已复核批次检验汇总", "Batch inspection summary reviewed"),
+    "batch_review_name_required": (
+        "请先在账户菜单中填写姓名，再签署复核。",
+        "Set your full name in the account menu before signing.",
+    ),
+    "batch_review_changed": (
+        "批次汇总已更改或运行尚未结束。请重新打开复核。",
+        "The summary changed or a Run is still open. Reopen Review.",
+    ),
     "batch_product": ("产品名称", "Product name"),
     "batch_specification": ("规格", "Specification"),
     "batch_notes": ("备注", "Notes"),

@@ -65,6 +65,18 @@ def username_key(username: str) -> str:
     return username.casefold()
 
 
+def checked_full_name(value: str) -> str:
+    if (
+        type(value) is not str
+        or len(value) > 128
+        or (value and not value.isprintable())
+    ):
+        raise IdentityValidationError(
+            "Full name must be at most 128 printable characters"
+        )
+    return value.strip()
+
+
 def account_role(role: Role) -> Role:
     if type(role) is not Role or role is Role.GUEST:
         raise IdentityValidationError(
@@ -81,6 +93,7 @@ class Account:
     enabled: bool
     last_login_utc: datetime | None = None
     must_change_password: bool = False
+    full_name: str = ""
 
     @property
     def auto_login_eligible(self) -> bool:

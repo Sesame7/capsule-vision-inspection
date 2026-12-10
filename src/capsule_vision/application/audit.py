@@ -3,6 +3,7 @@
 import sqlite3
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Future
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
@@ -23,6 +24,7 @@ from . import _audit_integrity as integrity
 from ._audit_integrity import (
     OP_COLUMNS,
     REV_COLUMNS,
+    StoredReview,
     StoredRevision,
     connect,
 )
@@ -33,8 +35,16 @@ from .configuration_changes import CompleteChanges, complete_changes
 from .identity_models import (
     AuthorizationError,
     IdentityError,
+    Role,
     SessionSnapshot,
     StaleSessionError,
+)
+from .inspection_summary import (
+    MEANING,
+    InspectionSummary,
+    ReviewSignature,
+    SignedSummary,
+    content_digest,
 )
 
 AUDIT_CHANGE_LIMIT = 2048
@@ -254,7 +264,7 @@ class AuditQuery:
         args: list[str | int] = []
         if self.associated_only:
             clauses.append(
-                "o.action IN ('production.start','production.stop','batch.select','batch.end','batch.information','production.clear_statistics')"
+                "o.action IN ('production.start','production.stop','batch.select','batch.end','batch.information','batch.review','production.clear_statistics')"
             )
         for column, value in (
             ("o.utc >= ?", self.since),
@@ -395,6 +405,9 @@ class AuditTrail:
                     if fresh:
                         integrity.create_schema(db)
                     integrity.verify(db)
+                    self._verified_version: int = db.execute(
+                        "PRAGMA data_version"
+                    ).fetchone()[0]
             except Exception as exc:
                 if db is not None:
                     db.close()
@@ -418,6 +431,7 @@ class AuditTrail:
         db: sqlite3.Connection,
         op: AuditOperation,
         evidence: RevisionEvidence | None = None,
+        review: StoredReview | None = None,
     ) -> None:
         values = op.values()
         revision = None
@@ -452,9 +466,18 @@ class AuditTrail:
                 != revision
             ):
                 raise ValueError("Conflicting configuration revision identity")
+            if (
+                review is not None
+                and db.execute(
+                    f"SELECT {integrity.REVIEW_COLUMNS} FROM batch_reviews WHERE id=?",
+                    (op.id,),
+                ).fetchone()
+                != review
+            ):
+                raise ValueError("Conflicting electronic review identity")
             return
         link = integrity.append_link(
-            db, "intent", integrity.intent_fields(values, revision)
+            db, "intent", integrity.intent_fields(values, revision, review)
         )
         if (
             db.execute(
@@ -473,6 +496,15 @@ class AuditTrail:
             != 1
         ):
             raise ValueError("Audit configuration revision insert failed")
+        if (
+            review is not None
+            and db.execute(
+                "INSERT INTO batch_reviews(id,sha256,content,full_name,meaning) VALUES(?,?,?,?,?)",
+                (op.id, *review),
+            ).rowcount
+            != 1
+        ):
+            raise ValueError("Audit electronic review insert failed")
 
     @staticmethod
     def _terminal(
@@ -498,6 +530,14 @@ class AuditTrail:
             if existing != (outcome, detail):
                 raise ValueError("Conflicting audit completion")
             return
+        if (
+            op.action == "batch.review"
+            and outcome == "success"
+            and not db.execute(
+                "SELECT 1 FROM batch_reviews WHERE id=?", (op.id,)
+            ).fetchone()
+        ):
+            raise ValueError("Signed summary required")
         fields = (op.id, stamp, outcome, detail)
         link = integrity.append_link(db, "completion", fields)
         if (
@@ -604,6 +644,7 @@ class AuditTrail:
 
         def read(db: sqlite3.Connection) -> tuple[AuditRecord, ...]:
             self._authorize_review(revision)
+            db.execute("BEGIN")
             clauses, args = query.conditions()
             where = " WHERE " + " AND ".join(clauses) if clauses else ""
             order = "ASC" if query.newer else "DESC"
@@ -618,8 +659,110 @@ class AuditTrail:
             records = tuple(
                 AuditRecord(row[0], AuditOperation(*row[1:9]), *row[9:]) for row in rows
             )
+            if any(record.operation.action == "batch.review" for record in records):
+                self._verify_review_store(db)
             self._authorize_review(revision)
             return records
+
+        return self._submit(read, write=False)
+
+    def _verify_review_store(self, db: sqlite3.Connection) -> None:
+        # An external commit can invalidate a store after opening. The owner alone
+        # appends checked facts; data_version tracks commits by other connections.
+        version: int = db.execute("PRAGMA data_version").fetchone()[0]
+        if version != self._verified_version:
+            integrity.verify(db)
+            self._verified_version = version
+
+    def append_signed_review(
+        self,
+        summary: InspectionSummary,
+        admit: Callable[[], AbstractContextManager[SessionSnapshot]],
+    ) -> Future[ReviewSignature]:
+        """Called at the History publication boundary after fresh credential verification."""
+
+        def sign(db: sqlite3.Connection) -> ReviewSignature:
+            self._verify_review_store(db)
+            content = summary.encode()
+            with admit() as session:
+                account = session.account
+                if (
+                    account is None
+                    or not session.permits(Role.ENGINEER)
+                    or not account.enabled
+                    or not account.full_name
+                    or not summary.reviewable
+                ):
+                    raise AuthorizationError(
+                        "A named signer and settled Batch are required"
+                    )
+                op = AuditOperation.by(
+                    session, "batch.review", summary.batch, after=summary.label
+                )
+            evidence = StoredReview(
+                content_digest(content), content, account.full_name, MEANING
+            )
+            self._intent(db, op, review=evidence)
+            self._terminal(db, op, "success", "", op.utc)
+            return ReviewSignature(account.username, account.full_name, op.utc)
+
+        return self._submit(sign)
+
+    def has_batch_review(self, batch: str) -> Future[bool]:
+        """A cheap lookup hint. Only a verified exact match establishes status."""
+        return self._submit(
+            lambda db: (
+                db.execute(
+                    "SELECT 1 FROM operations o JOIN batch_reviews b USING(id) WHERE o.action='batch.review' AND o.target=? LIMIT 1",
+                    (batch,),
+                ).fetchone()
+                is not None
+            ),
+            write=False,
+        )
+
+    def matching_review(
+        self, summary: InspectionSummary
+    ) -> Future[ReviewSignature | None]:
+        """Return only the public attestation for this exact Production report."""
+
+        def read(db: sqlite3.Connection) -> ReviewSignature | None:
+            db.execute("BEGIN")
+            self._verify_review_store(db)
+            content = summary.encode()
+            row = db.execute(
+                """SELECT o.username,b.full_name,o.utc FROM batch_reviews b
+                JOIN operations o USING(id) JOIN completions c USING(id)
+                WHERE b.sha256=? AND o.target=? AND b.content=? AND c.outcome='success'
+                ORDER BY o.sequence DESC LIMIT 1""",
+                (content_digest(content), summary.batch, content),
+            ).fetchone()
+            return ReviewSignature(*row) if row else None
+
+        return self._submit(read, write=False)
+
+    def signed_summary(self, operation_id: str, revision: int) -> Future[SignedSummary]:
+        self._authorize_review(revision)
+
+        def read(db: sqlite3.Connection) -> SignedSummary:
+            self._authorize_review(revision)
+            db.execute("BEGIN")
+            self._verify_review_store(db)
+            row = db.execute(
+                """SELECT b.content,b.sha256,b.full_name,o.username,o.utc FROM batch_reviews b
+                JOIN operations o USING(id) JOIN completions c USING(id)
+                WHERE b.id=? AND c.outcome='success'""",
+                (operation_id,),
+            ).fetchone()
+            if not row:
+                raise ValueError("Signed summary unavailable")
+            result = SignedSummary(
+                InspectionSummary.decode(row[0]),
+                ReviewSignature(row[3], row[2], row[4]),
+                row[1],
+            )
+            self._authorize_review(revision)
+            return result
 
         return self._submit(read, write=False)
 
@@ -758,6 +901,22 @@ class AuditTrail:
                     db.execute(
                         "CREATE UNIQUE INDEX report.audit_cursor ON audit_records(cursor)"
                     )
+                    self._verify_review_store(db)
+                    if db.execute(
+                        "SELECT 1 FROM report.audit_records WHERE action='batch.review' AND outcome='success' LIMIT 1"
+                    ).fetchone():
+                        # Keep each signed snapshot on its operation so subsequent
+                        # Batch filtering removes both together.
+                        db.execute(
+                            "ALTER TABLE report.audit_records ADD COLUMN signed_summary BLOB"
+                        )
+                        db.execute(
+                            "ALTER TABLE report.audit_records ADD COLUMN signer_full_name TEXT"
+                        )
+                        db.execute("""UPDATE report.audit_records AS a
+                            SET (signed_summary,signer_full_name) =
+                                (SELECT b.content,b.full_name FROM main.batch_reviews b WHERE b.id=a.id)
+                            WHERE action='batch.review' AND outcome='success'""")
                     self._authorize_review(revision)
                     if cancel.is_set():
                         raise CancelledError()
