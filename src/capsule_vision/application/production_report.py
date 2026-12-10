@@ -4,10 +4,12 @@ import sqlite3
 from collections.abc import Callable
 from concurrent.futures import CancelledError
 from contextlib import AbstractContextManager, closing, nullcontext
+from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event
 
+from capsule_vision.configuration import pdf_signing
 from capsule_vision.localization.languages import Language
 
 from .alarm_report import AlarmReportRequest
@@ -36,10 +38,12 @@ def write_report(
     *,
     identity: LocalIdentity | None = None,
     revision: int | None = None,
-) -> None:
+) -> date | None:
     _check_cancel(cancel)
     if destination.suffix.lower() != ".pdf":
         raise ValueError("Select a .pdf file")
+    config = pdf_signing.load_pdf_signing(pdf_signing.policy_path())
+    expiry = None
     # Same-directory replacement also preserves an existing report on failure.
     with NamedTemporaryFile(
         dir=destination.parent, suffix=".tmp", delete=False
@@ -48,6 +52,7 @@ def write_report(
     try:
         with TemporaryDirectory(prefix="capsule-report-") as directory:
             snapshot = Path(directory) / "snapshot.sqlite3"
+            rendered = Path(directory) / "unsigned.pdf" if config else staged
             if isinstance(batch, AuditReportRequest):
                 if identity is None or revision is None:
                     raise ValueError("Audit export requires an authorized session")
@@ -84,17 +89,27 @@ def write_report(
                         except AuditUnavailable:
                             pass  # Ordinary Production export remains available.
                     if signature is None:
-                        write_pdf(db, staged, pdf_language(language), cancel)
+                        write_pdf(db, rendered, pdf_language(language), cancel)
                     else:
                         write_pdf(
-                            db, staged, pdf_language(language), cancel, review=signature
+                            db,
+                            rendered,
+                            pdf_language(language),
+                            cancel,
+                            review=signature,
                         )
                 except sqlite3.OperationalError:
                     _check_cancel(cancel)
                     raise
+            if config is not None:
+                from .pdf_certification import certify_report
+
+                _check_cancel(cancel)
+                expiry = certify_report(rendered, staged, config, cancel)
         _check_cancel(cancel)
         with admit_publication() or nullcontext():
             _check_cancel(cancel)
             staged.replace(destination)
+        return expiry
     finally:
         staged.unlink(missing_ok=True)

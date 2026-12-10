@@ -128,6 +128,7 @@ IDENTITY_UI_KEYS = {
 ENGLISH_FALLBACK_KEYS = {
     "batch_review_name_required",
     "batch_review_changed",
+    "report_certificate_expiring",
     "alarm_current",
     "alarm_enable_tip",
     "alarm_raw_bit",
@@ -1439,7 +1440,7 @@ def test_new_catalogs_use_the_requested_writing_systems() -> None:
 
 def test_language_identities_and_current_catalog_coverage() -> None:
     assert get_args(Language.__value__) == LANGUAGES == tuple(EXPECTED_LANGUAGE_NAMES)
-    assert len(STRINGS) == 856
+    assert len(STRINGS) == 857
     assert LANGUAGE_NAMES == EXPECTED_LANGUAGE_NAMES
     assert set(LANGUAGE_LABELS) == set(LANGUAGES)
     assert (

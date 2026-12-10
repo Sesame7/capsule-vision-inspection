@@ -15,7 +15,7 @@ from capsule_vision.application.report_identification import (
     pdf_language,
     suggested_report_filename,
 )
-from capsule_vision.application.report_scope import ReportRequest
+from capsule_vision.application.report_scope import ReportExport, ReportRequest
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
@@ -98,6 +98,7 @@ class RecordsExport(QPushButton):
         self._closing = False
         self._export_revision: int | None = None
         self._cancel: Event | None = None
+        self._publication: ReportExport | None = None
         self._admitted: tuple[CustomerReport, str] | None = None
         self._icon_state: tuple[str, str] | None = None
         self._delivery = FutureDelivery()
@@ -226,6 +227,7 @@ class RecordsExport(QPushButton):
             except Exception as exc:
                 self._completed(permission, None, exc)
             else:
+                self._publication = future if isinstance(future, ReportExport) else None
                 self.feedback = ("report_writing", "")
                 self._delivery.watch(permission, future)
                 self.present()
@@ -241,6 +243,8 @@ class RecordsExport(QPushButton):
             return  # Final disposal can follow a completion already queued to Qt.
         self._cancel = None
         self._admitted = None
+        expiry = self._publication.certificate_expiry if self._publication else None
+        self._publication = None
         if self._export_revision == self.app.session_revision:
             if isinstance(error, CancelledError):
                 self.feedback = ("report_cancelled", "")
@@ -252,6 +256,11 @@ class RecordsExport(QPushButton):
                 self.feedback = (
                     failure_key(error, "report_failed", permission),
                     str(error),
+                )
+            elif expiry is not None:
+                self.feedback = (
+                    "report_certificate_expiring",
+                    f"{expiry.isoformat()} · {result}",
                 )
             else:
                 self.feedback = ("report_saved", str(result))

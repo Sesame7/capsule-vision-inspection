@@ -63,7 +63,7 @@ from .models import (
 )
 from .process_application import apply_process, process_target
 from .recipe_dependencies import RecipePreparationRequired
-from .report_scope import ReportRequest, validate_batch_report_request
+from .report_scope import ReportExport, ReportRequest, validate_batch_report_request
 from .run_configuration import RunConfiguration, capture_run
 from .session import (
     ProductionCycle,
@@ -651,7 +651,8 @@ class ProductionApplication:
                 validate_batch_report_request(batch)
             actor_revision = actor.revision if actor else None
             stop = cancel if cancel is not None else Event()
-            future = _promise(Future[Path]())
+            future = ReportExport()
+            future.set_running_or_notify_cancel()
 
             @contextmanager
             def admit_publication() -> Generator[None]:
@@ -665,7 +666,7 @@ class ProductionApplication:
                     # Load document libraries only on the export worker.
                     from .production_report import write_report
 
-                    write_report(
+                    future.certificate_expiry = write_report(
                         history,
                         batch,
                         path,

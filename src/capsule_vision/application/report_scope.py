@@ -3,8 +3,9 @@
 import json
 import sqlite3
 import zlib
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from threading import Event
 from typing import Literal
@@ -41,6 +42,12 @@ def register_result_filter(db: sqlite3.Connection) -> None:
 
 
 type ReportType = Literal["batch", "defects"]
+
+
+class ReportExport(Future[Path]):
+    """The ordinary path result and an optional warning from that publication."""
+
+    certificate_expiry: date | None = None
 
 
 @dataclass(frozen=True, slots=True)

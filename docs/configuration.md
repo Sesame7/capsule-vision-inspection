@@ -36,6 +36,50 @@ are exact, including regional and script variants. Optional text falls back to
 English. Authored coverage and its specific exceptions are tested. Preserve
 stored user names, labels, codes and paths. [Language registry](../src/capsule_vision/localization/languages.py) · [Catalog coverage](../tests/unit/test_localization.py)
 
+## PDF certification
+
+IT can enable unattended signing for Production, Defect, Audit and Alarm PDFs
+in `%ProgramData%\Capsule Vision Inspection\pdf-signing.json`. A missing file
+or `{"enabled":false}` selects ordinary export. The application reads this
+machine policy on each export. Give the runtime account read access and
+restrict writes to the provisioning administrator.
+
+```json
+{"enabled":true,"device_uri":"urn:example:inspection:station-07","trust_anchor":"report-root.cer"}
+```
+
+Provision a non-exportable CNG RSA key of at least 2048 bits. Give the runtime
+account silent access for SHA-256 signing with PKCS #1 v1.5. Install its leaf in
+`Cert:\LocalMachine\My` and any issuing intermediates in
+`Cert:\LocalMachine\CA`. Put the public CA trust anchor beside the policy in
+DER or PEM format. The leaf needs the exact stable device URI in its Subject
+Alternative Name, digitalSignature key usage and the document-signing EKU
+`1.3.6.1.5.5.7.3.36`. Use certificate identity fields suitable for disclosure
+to report recipients. [Document-signing EKU](https://www.rfc-editor.org/rfc/rfc9336.html)
+
+To renew, install a certificate for the same URI under the configured CA with a
+later validity start and give the runtime account access to its key. The newest
+currently eligible certificate wins. A tie or an inaccessible selected key
+fails the export. The Records status warns when the earliest certificate expiry
+in a verified path is within 180 days. Its details include the UTC expiry date.
+
+Default PAdES B-B certification works offline. For PAdES B-T, add
+`"timestamp":{"url":"https://tsa.example/timestamp","trust_anchor":"tsa-root.cer"}`
+to the policy and provision that public CA alongside it. The configured RFC 3161
+service must return a signed timestamp with its signer and any required
+intermediates. Each exchange has a five-second timeout and a 1 MiB response
+limit. Failure preserves the prior PDF.
+
+For offline Acrobat Reader verification, verify the public CA fingerprint
+through your IT channel. Under **Preferences → Signatures → Identities & Trusted
+Certificates → More → Trusted Certificates**, import that CA and trust it for
+signatures and certified documents. For B-T, also establish trust in the TSA
+CA. Open the PDF offline, choose **Signatures → Validate All Signatures**, and
+inspect the certificate path, certified device and document changes in
+**Signature Properties**. B-B records workstation time. A verified B-T token
+supplies TSA time. Offline verification without current revocation evidence
+leaves current revocation status unknown. [Adobe certificate trust](https://helpx.adobe.com/uk/acrobat/desktop/e-sign-documents/manage-digital-signatures/set-certificate-trust.html)
+
 ## MachineLayout
 
 `machine.tsv` is UTF-8, with or without BOM. Use literal tabs and exactly the

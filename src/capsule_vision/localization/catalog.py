@@ -650,6 +650,10 @@ STRINGS: dict[str, tuple[str, str]] = {
     "report_no_batches": ("没有匹配的批号", "No matching Batches"),
     "report_writing": ("正在导出…", "Exporting…"),
     "report_saved": ("已导出", "Report saved"),
+    "report_certificate_expiring": (
+        "已导出 · 报告签名证书即将到期",
+        "Report saved · signing certificate expires soon",
+    ),
     "report_failed": ("导出失败", "Export failed"),
     "report_cancelled": ("已取消导出", "Export canceled"),
     "report_summary": ("生产汇总", "Production Summary"),

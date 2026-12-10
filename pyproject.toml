@@ -9,8 +9,13 @@ description = "Capsule inspection with passive Basler acquisition, ViMo and FINS
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
+    "aiohttp>=3.12,<4",
+    "asn1crypto>=1.5.1,<2",
+    "cryptography>=48,<52",
     "numpy>=2.5,<3",
     "opencv-python>=4.12,<6",
+    "pyHanko>=0.38.2,<0.39",
+    "pyhanko-certvalidator>=0.33.1,<0.34",
     "PySide6>=6.11,<7",
     "reportlab>=4.4.9,<5",
 ]

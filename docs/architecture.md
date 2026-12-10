@@ -229,6 +229,13 @@ workstation label identifies the exporting installation. A report reference or
 paper signature field supplies no electronic approval. A Production PDF includes the latest verified electronic review matching its exact business content alongside the handwritten fields.
 [Permissions](configuration.md#local-accounts) · [Portable review](configuration.md#portable-history-review)
 
+All four reports can carry an invisible device certification signature. The export
+worker signs the rendered PDF, verifies the complete file and its no-changes
+permission, then rechecks session and cancellation before atomic publication.
+Signing or timestamp failure preserves the destination. The device certificate
+identifies the exporting workstation. Personal Batch review retains its own
+signer, meaning and time. [Provisioning and offline verification](configuration.md#pdf-certification)
+
 ## Audit Trail
 
 A separate append-only SQLite owner records protected changes. Before mutating
