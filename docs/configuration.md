@@ -70,15 +70,46 @@ service must return a signed timestamp with its signer and any required
 intermediates. Each exchange has a five-second timeout and a 1 MiB response
 limit. Failure preserves the prior PDF.
 
-For offline Acrobat Reader verification, verify the public CA fingerprint
-through your IT channel. Under **Preferences → Signatures → Identities & Trusted
-Certificates → More → Trusted Certificates**, import that CA and trust it for
-signatures and certified documents. For B-T, also establish trust in the TSA
-CA. Open the PDF offline, choose **Signatures → Validate All Signatures**, and
-inspect the certificate path, certified device and document changes in
-**Signature Properties**. B-B records workstation time. A verified B-T token
-supplies TSA time. Offline verification without current revocation evidence
-leaves current revocation status unknown. [Adobe certificate trust](https://helpx.adobe.com/uk/acrobat/desktop/e-sign-documents/manage-digital-signatures/set-certificate-trust.html)
+### Trust on Windows verification workstations
+
+Obtain the public root CA file from IT and its SHA-256 fingerprint through an
+independent trusted channel. The fingerprint covers the certificate's DER bytes
+for both DER and PEM files. Copy the [standalone script](../scripts/Install-ReportTrust.ps1)
+and CA to the workstation. Preview in PowerShell, then run the same command
+without `-WhatIf` to install.
+
+```powershell
+$fingerprint = Read-Host 'Expected SHA-256 from IT'
+.\Install-ReportTrust.ps1 -CertificatePath .\report-root.cer -ExpectedSha256 $fingerprint -Scope CurrentUser -WhatIf
+```
+
+Choose `LocalMachine` in an elevated shell for all users. Other applications
+using the selected Windows Root store can also trust this CA. A second preview
+confirms its presence, including trust inherited from the machine. Provision a
+separate TSA root the same way when required for B-T.
+
+Add `-ConfigureAcrobat` only if IT intends Acrobat/Reader to trust **all Windows
+roots for ordinary signatures and certified PDFs**. This sets the invoking
+user's `iMSStoreTrusted` DWORD to `0x62` for detected desktop installations,
+even with `-Scope LocalMachine`. Close Acrobat before applying. Keep the
+reported previous value and registry path. The script skips locked preferences
+and reports missing or unsupported installations. For trust limited to a chosen
+CA in Acrobat, import it under **Preferences → Signatures → Identities & Trusted
+Certificates → More → Trusted Certificates** and enable trust for signatures
+and certified documents. [Adobe Windows trust settings](https://www.adobe.com/devnet-docs/acrobatetk/tools/PrefRef/Windows/Security.html) · [Adobe certificate trust](https://helpx.adobe.com/uk/acrobat/desktop/e-sign-documents/manage-digital-signatures/set-certificate-trust.html)
+
+Reopen the PDF offline and choose **Signatures → Validate All Signatures**.
+Inspect the certified device, chain and document changes in **Signature
+Properties**. B-B records workstation time. A verified B-T token supplies TSA
+time. Offline verification without current revocation evidence leaves current
+revocation status unknown.
+
+To undo an installation reported as **Added**, open `certmgr.msc` for CurrentUser
+or elevated `certlm.msc` for LocalMachine. Under **Trusted Root Certification
+Authorities → Certificates**, match the reported Windows thumbprint and remove
+that certificate from its original scope. If the script changed Acrobat, close
+it and restore the previous DWORD at the reported HKCU path using Registry
+Editor. Delete only `iMSStoreTrusted` when its previous value was absent.
 
 ## MachineLayout
 
