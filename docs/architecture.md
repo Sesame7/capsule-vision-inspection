@@ -248,9 +248,23 @@ External edits and reads receive no author attribution.
 Records verifies the stored hashes and compares the selected operation's
 configuration fields, using recorded Recipe, camera, channel and parameter
 identities. Success shows After. Other outcomes show Requested. A missing or
-unreadable source is identified beside the available values. Older operations
-retain their recorded summaries. Audit PDFs use those same bounded summary
-fields for all operations. Revisions and Audit records have no automatic expiry.
+unreadable source is identified beside the available values. Operations without
+a configuration revision use their recorded summary. Audit PDFs use the bounded
+summary fields for all operations. Revisions and Audit records have no automatic expiry.
+
+Each schema 4 store has a random identity. Its SHA-256 chain starts with that
+identity and orders facts by append sequence. An intent covers every operation
+field and the presence and full contents of its configuration revision. A
+completion adds its operation ID, time, outcome and detail. Each link includes
+the previous digest and uses versioned, typed, length-prefixed fields. The owner
+commits each fact and the chain head in one SQLite transaction. On open it
+verifies the full chain, revision hashes and associations before serving requests.
+A failed check uses the existing Audit-unavailable behavior.
+
+An independently retained checkpoint anchors a verified prefix. A consistent
+rollback or rewrite can pass local verification alone. Changes made while the
+store is open are checked by the next full verification.
+[Offline verification](configuration.md#offline-audit-verification)
 
 Authentication, actual Start/Stop, Batch selection, statistics clearing and Recipe
 selection submit bounded best-effort observations. Audit loss stays visible.

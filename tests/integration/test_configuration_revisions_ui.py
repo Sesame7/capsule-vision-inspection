@@ -98,8 +98,8 @@ def test_connections_save_records_exact_prior_state_and_keeps_repair(
     detail = owner.audit.revision_detail(
         revision.record.operation, owner.snapshot().revision
     ).result(WAIT)
-    assert detail.comparison and detail.comparison.before_state == state
-    rendered = configuration_details(revision.record, "en", labels=detail)
+    assert detail and detail.before_state == state
+    rendered = configuration_details(revision.record, "en", comparison=detail)
     table = rendered.tables[0]
     if prior == "valid":
         assert ("Run bit", "W16.1", "W216.1") in table.rows

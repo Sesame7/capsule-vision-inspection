@@ -295,10 +295,32 @@ uv run --no-sync python -m capsule_vision.application.account_maintenance --entr
 ## History storage
 
 Normal History uses SQLite schema 4 with its own writer and may have WAL/SHM
-sidecars. The separate Audit writer upgrades schema 2 to 3 in one transaction.
-Existing revisions keep their identities and original evidence. A failed upgrade
-rolls back and makes Audit unavailable. Unsupported versions require explicit
-recovery. [History retention and reports](architecture.md#production-history) · [Audit evidence](architecture.md#audit-trail)
+sidecars. The separate Audit store accepts schema 4 only. A fresh Audit path
+with no retained SQLite sidecars starts a new store identity. An obsolete schema,
+an existing empty file or a failed integrity check makes Audit unavailable and
+requires explicit recovery.
+Keep the original files when rebuilding a test installation.
+[History retention and reports](architecture.md#production-history) · [Audit evidence](architecture.md#audit-trail)
+
+### Offline Audit verification
+
+Close the application and use the existing Audit file or a complete, closed
+copy. Keep any accompanying SQLite journals with it. The verifier reads the
+source without changing it. When a journal holds data, SQLite interprets it on
+a temporary copy. These PowerShell examples verify the whole store, write its
+verified head to a new file, and check a later store
+against that checkpoint.
+
+```powershell
+uv run --no-sync python -m capsule_vision.audit_verify data/audit.sqlite3
+uv run --no-sync python -m capsule_vision.audit_verify data/audit.sqlite3 --checkpoint-out E:/Audit/checkpoint-001.txt
+uv run --no-sync python -m capsule_vision.audit_verify data/audit.sqlite3 --against E:/Audit/checkpoint-001.txt
+```
+
+Retain the checkpoint independently of the workstation. Verification checks its
+store identity, sequence and digest, then verifies all later entries. To advance
+an anchor, combine `--against` with `--checkpoint-out` and a new filename.
+Failure returns a nonzero exit code and preserves existing checkpoints.
 
 ### Portable History review
 

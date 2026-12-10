@@ -27,7 +27,6 @@ from capsule_vision.application.audit import (
     AuditTrail,
     AuditUnavailable,
     RevisionConfirmationError,
-    RevisionDetail,
     RevisionEvidence,
 )
 from capsule_vision.application.audit_presentation import configuration_details
@@ -175,9 +174,11 @@ def test_publication_failure_boundaries(
         detail = owner.audit.revision_detail(
             row.record.operation, owner.snapshot().revision
         ).result(WAIT)
-        assert detail.comparison and detail.comparison.before_state == "valid"
+        assert detail and detail.before_state == "valid"
         assert (
-            configuration_details(row.record, "en", labels=detail).tables[0].headers[-1]
+            configuration_details(row.record, "en", comparison=detail)
+            .tables[0]
+            .headers[-1]
             == "Requested value"
         )
         if stage == "confirmation":
@@ -259,12 +260,9 @@ def test_external_recipe_before_is_exact_and_values_are_unbounded(
     detail = owner.audit.revision_detail(
         current.record.operation, owner.snapshot().revision
     ).result(WAIT)
-    assert detail.comparison
-    assert (
-        FieldChange("capsule.size.target_length", "", "17", "18")
-        in detail.comparison.rows
-    )
-    table = configuration_details(current.record, "en", labels=detail).tables[0]
+    assert detail
+    assert FieldChange("capsule.size.target_length", "", "17", "18") in detail.rows
+    table = configuration_details(current.record, "en", comparison=detail).tables[0]
     assert any(row[-1] == long_code for row in table.rows)
     assert long_code not in current.record.operation.after
 
@@ -301,7 +299,7 @@ def test_intervening_source_change_after_durable_intent_is_never_published(
         row.record.operation, owner.snapshot().revision
     ).result(WAIT)
     assert (
-        configuration_details(row.record, "en", labels=detail).tables[0].headers[-1]
+        configuration_details(row.record, "en", comparison=detail).tables[0].headers[-1]
         == "Requested value"
     )
 
@@ -345,8 +343,8 @@ def test_vision_changes_use_camera_and_channel_identities_across_all_rows(
         detail = owner.audit.revision_detail(row.record.operation, revision).result(
             WAIT
         )
-        assert detail.comparison
-        rendered = configuration_details(row.record, "en", labels=detail)
+        assert detail
+        rendered = configuration_details(row.record, "en", comparison=detail)
         assert not rendered.limits
         if artifact == "machine":
             assert len(rendered.tables[0].rows) == 72
@@ -398,7 +396,7 @@ def test_both_hashes_gate_complete_changes_and_dynamic_keys_keep_their_identity(
             audit.intent(
                 op, replace(evidence, before=ObservedConfiguration("missing"))
             ).result(WAIT)
-        changes = audit.revision_detail(op, 1).result(WAIT).comparison
+        changes = audit.revision_detail(op, 1).result(WAIT)
         assert changes and set(changes.rows) == {
             FieldChange("process_parameters", "retired_id", "17", "18"),
             FieldChange("process_parameters", "remove_me", "8", None),
@@ -467,19 +465,14 @@ def test_bulk_communication_protocol_change_includes_added_and_removed_fields(
         ).result(WAIT)
         (record,) = audit.page(AuditQuery()).result(WAIT)
         detail = audit.revision_detail(op, 1).result(WAIT)
-        assert detail.comparison and len(detail.comparison.rows) > 16
-        assert (
-            FieldChange("diagnostic.source.node", "", "7", None)
-            in detail.comparison.rows
-        )
-        assert (
-            FieldChange("diagnostic.unit_id", "", None, "7") in detail.comparison.rows
-        )
+        assert detail and len(detail.rows) > 16
+        assert FieldChange("diagnostic.source.node", "", "7", None) in detail.rows
+        assert FieldChange("diagnostic.unit_id", "", None, "7") in detail.rows
         assert (
             FieldChange("reporting.settings.endpoint.type", "", "FINS/TCP", "FINS/UDP")
-            in detail.comparison.rows
+            in detail.rows
         )
-        table = configuration_details(record, "en", labels=detail).tables[0]
+        table = configuration_details(record, "en", comparison=detail).tables[0]
         assert (
             table.headers[-1] == "Requested value"
             and ("Run bit", "W16.1", "W216.1") in table.rows
@@ -657,12 +650,10 @@ def test_revision_review_and_publication_authorization(
             editor.save()
     else:
         assert owner.audit.revision_content(row.record.operation.id).result(WAIT)
-        assert (
-            owner.audit.revision_detail(row.record.operation, owner.snapshot().revision)
-            .result(WAIT)
-            .recipe_name
-            == "Retained"
-        )
+        saved = owner.audit.revision_detail(
+            row.record.operation, owner.snapshot().revision
+        ).result(WAIT)
+        assert saved and saved.recipe_name == "Retained"
         assert editor.save()
 
 
@@ -693,7 +684,10 @@ def test_database_waits_do_not_hold_application_or_identity_locks(
     value = CommunicationPreferences()
     publication = communication_publication(startup.data.communication, value)
     evidence = RevisionEvidence(
-        "communication", "communication.json", publication.content
+        "communication",
+        "communication.json",
+        publication.content,
+        ObservedConfiguration.read(startup.data.communication),
     )
     revision = owner.snapshot().revision
     owner.audit.page(AuditQuery()).result(WAIT)
@@ -729,11 +723,13 @@ def test_database_waits_do_not_hold_application_or_identity_locks(
         close(startup)
 
 
-def test_revision_hash_immutability_and_old_schema_no_migration(tmp_path: Path) -> None:
+def test_revision_hash_immutability(tmp_path: Path) -> None:
     path = tmp_path / "audit.sqlite3"
     audit = AuditTrail(path, lambda _: 1)
     op = AuditOperation("actor", "Recorded name", "recipe.save", "r")
-    evidence = RevisionEvidence("recipe", "r", b'{"display_name":"Exact"}\n')
+    evidence = RevisionEvidence(
+        "recipe", "r", b'{"display_name":"Exact"}\n', ObservedConfiguration("missing")
+    )
     try:
         audit.intent(op, evidence).result(WAIT)
         audit.complete(op, "success").result(WAIT)
@@ -748,10 +744,10 @@ def test_revision_hash_immutability_and_old_schema_no_migration(tmp_path: Path) 
                 with pytest.raises(sqlite3.IntegrityError, match="Immutable"):
                     db.execute(sql)
         assert audit.revision_content(op.id).result(WAIT) == evidence.content
-        assert audit.revision_detail(op, 1).result(WAIT).recipe_name == "Exact"
+        detail = audit.revision_detail(op, 1).result(WAIT)
+        assert detail and detail.recipe_name == "Exact"
         assert (
-            audit.revision_detail(replace(op, target="other"), 1).result(WAIT)
-            == RevisionDetail()
+            audit.revision_detail(replace(op, target="other"), 1).result(WAIT) is None
         )
     finally:
         audit.close()
@@ -767,19 +763,6 @@ def test_revision_hash_immutability_and_old_schema_no_migration(tmp_path: Path) 
             audit.revision_detail(op, 1).result(WAIT)
     finally:
         audit.close()
-    legacy = tmp_path / "legacy.sqlite3"
-    with closing(sqlite3.connect(legacy)) as db, db:
-        db.execute("CREATE TABLE retained(value TEXT)")
-        db.execute("INSERT INTO retained VALUES('customer evidence')")
-        db.execute("PRAGMA user_version=1")
-    before = legacy.read_bytes()
-    audit = AuditTrail(legacy, lambda _: 1)
-    try:
-        with pytest.raises(AuditUnavailable, match="Unsupported"):
-            audit.intent(op, evidence).result(WAIT)
-    finally:
-        audit.close()
-    assert legacy.read_bytes() == before
 
 
 def test_revision_paging_pending_restart_and_report_isolation(tmp_path: Path) -> None:
@@ -793,12 +776,20 @@ def test_revision_paging_pending_restart_and_report_isolation(tmp_path: Path) ->
             for _ in range(53)
         ]
         for index, operation in enumerate(operations):
-            evidence = RevisionEvidence("recipe", "r", f"revision {index}".encode())
+            evidence = RevisionEvidence(
+                "recipe",
+                "r",
+                f'{{"display_name":"Revision {index}"}}'.encode(),
+                ObservedConfiguration("missing"),
+            )
             audit.intent(operation, evidence).result(WAIT)
             audit.complete(operation, "success").result(WAIT)
-        audit.intent(pending, RevisionEvidence("recipe", "r", pending_content)).result(
-            WAIT
-        )
+        audit.intent(
+            pending,
+            RevisionEvidence(
+                "recipe", "r", pending_content, ObservedConfiguration("missing")
+            ),
+        ).result(WAIT)
     finally:
         audit.close()
     audit = AuditTrail(path, lambda _: 1)

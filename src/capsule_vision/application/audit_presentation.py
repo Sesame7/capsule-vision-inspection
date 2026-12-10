@@ -14,10 +14,8 @@ from .audit import (
     AUDIT_CHANGE_LIMIT,
     CONFIGURATION_SUMMARY_FIELDS,
     CONFIGURATION_SUMMARY_VALUE_LENGTH,
-    NO_REVISION_DETAIL,
     AuditOperation,
     AuditRecord,
-    RevisionDetail,
 )
 from .configuration_changes import CompleteChanges
 from .identity_models import Role
@@ -308,10 +306,10 @@ _LAYOUT_FIELD = re.compile(
 
 
 def _recorded_identity(
-    key: str, verified: str, before: _ConfigurationSide, after: _ConfigurationSide
+    key: str, before: _ConfigurationSide, after: _ConfigurationSide
 ) -> str:
     """A shared row caption must agree with the identities recorded on both sides."""
-    identities = {verified} if verified else set[str]()
+    identities: set[str] = set()
     for side in (before, after):
         if side.fields is None:
             return ""
@@ -343,43 +341,35 @@ def _local_field_caption(
     action: str,
     field: str,
     language: Language,
-    labels: RevisionDetail,
     before: _ConfigurationSide,
     after: _ConfigurationSide,
 ) -> str:
     if action == "vision.sources" and (match := _SOURCE_FIELD.fullmatch(field)):
-        prefix, number, leaf = match.groups()
-        index = int(number)
+        prefix, _, leaf = match.groups()
         key = prefix + ".camera_id"
         # Sparse source lists can shift. A clipped side may omit the ID change.
         if all(
             not side.incomplete or key in (side.fields or {})
             for side in (before, after)
         ):
-            verified = labels.cameras[index] if index < len(labels.cameras) else ""
-            camera = _recorded_identity(key, verified, before, after)
+            camera = _recorded_identity(key, before, after)
             if re.fullmatch(r"CAM[1-6]", camera):
                 return f"{camera} · {text(_CONFIGURATION_LABELS[leaf], language)}"
     if action == "vision.layout" and (match := _LAYOUT_FIELD.fullmatch(field)):
         prefix, number, position, coordinate, identity_field = match.groups()
         index, slot = int(number), int(position)
-        verified_camera = labels.cameras[index] if index < len(labels.cameras) else ""
-        verified_channel = (
-            str(labels.channels[index][slot]) if index < len(labels.channels) else ""
-        )
-        camera = _recorded_identity(
-            prefix + ".camera_id", verified_camera, before, after
-        )
+        camera = _recorded_identity(prefix + ".camera_id", before, after)
         channel = _recorded_identity(
-            f"{prefix}.slots[{slot}].channel_id", verified_channel, before, after
+            f"{prefix}.slots[{slot}].channel_id", before, after
         )
         if (
             camera == f"CAM{index + 1}"
             and channel == str(index * 6 + slot + 1)
-            and _recorded_identity(
-                f"{prefix}.slots[{slot}].slot", str(slot), before, after
+            and all(
+                (side.fields or {}).get(f"{prefix}.slots[{slot}].slot", str(slot))
+                in ("—", str(slot))
+                for side in (before, after)
             )
-            == str(slot)
         ):
             caption = text(
                 _CONFIGURATION_LABELS[coordinate or identity_field], language
@@ -506,11 +496,11 @@ def configuration_details(
     record: AuditRecord,
     language: Language,
     *,
-    labels: RevisionDetail = NO_REVISION_DETAIL,
+    comparison: CompleteChanges | None = None,
     disclose: Callable[[str, str], RecordedField | None] | None = None,
 ) -> ConfigurationDetails:
-    if disclose is None and labels.comparison is not None:
-        return _complete_details(record, language, labels.comparison)
+    if disclose is None and comparison is not None:
+        return _complete_details(record, language, comparison)
     op = record.operation
     prior_note = ""
     next_note = ""
@@ -526,19 +516,8 @@ def configuration_details(
     incomplete = before.incomplete or after.incomplete
     unaligned = before.fields is None or after.fields is None
     notices: list[str] = []
-    name = (
-        readable_value(labels.recipe_name)
-        if disclose is None and op.action == "recipe.save"
-        else ""
-    )
-    identical = op.before == op.after and not incomplete and not unaligned
-    if name and (identical or (after.fields or {}).get("display_name") != name):
-        heading = text("display_name", language)
-        if record.outcome != "success":
-            heading += " · " + text("audit_requested", language)
-        notices.append(f"{heading} · {name}")
-    if identical:
-        return ConfigurationDetails(notices=tuple(notices))
+    if op.before == op.after and not incomplete and not unaligned:
+        return ConfigurationDetails()
 
     def project(field: str, value: str) -> RecordedField | None:
         if disclose is not None:
@@ -546,9 +525,7 @@ def configuration_details(
             return None if _summary_value_at_limit(value) else disclose(field, value)
         if not readable_value(f"{field} = {value}"):
             return None
-        caption = _local_field_caption(
-            op.action, field, language, labels, before, after
-        )
+        caption = _local_field_caption(op.action, field, language, before, after)
         return caption, _local_value(op.action, field, value, language)
 
     old, old_text, old_omitted = _project_configuration_side(

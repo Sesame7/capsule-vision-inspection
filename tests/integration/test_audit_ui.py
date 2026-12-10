@@ -29,10 +29,10 @@ from capsule_vision.application.audit import (
     AuditOperation,
     AuditQuery,
     AuditRecord,
-    RevisionDetail,
     RevisionEvidence,
 )
 from capsule_vision.application.audit_presentation import outcome_caption
+from capsule_vision.application.configuration_changes import CompleteChanges
 from capsule_vision.application.history import HistoryContext
 from capsule_vision.application.identity_models import AuthorizationError, Role
 from capsule_vision.configuration._io import ObservedConfiguration
@@ -84,7 +84,11 @@ def test_selected_revision_name_is_historical_and_late_reads_are_fenced(
             after="capsule.size.target_length = 18",
         )
         for op, content, observed in (
-            (prior, b'{"display_name":"Earlier Recipe"}', None),
+            (
+                prior,
+                b'{"display_name":"Earlier Recipe"}',
+                ObservedConfiguration("missing"),
+            ),
             (
                 selected,
                 b'{"display_name":"Historical <A&B>","process_parameters":{"retired_key":3},"capsule":{"size":{"target_length":18}}}',
@@ -113,13 +117,15 @@ def test_selected_revision_name_is_historical_and_late_reads_are_fenced(
         page.set_language("zh")
         assert text("display_name", "zh") in page.details.toPlainText()
 
-        pending: list[Future[RevisionDetail]] = []
+        pending: list[Future[CompleteChanges | None]] = []
         read = owner.audit.revision_detail
 
-        def delayed(op: AuditOperation, revision: int) -> Future[RevisionDetail]:
+        def delayed(
+            op: AuditOperation, revision: int
+        ) -> Future[CompleteChanges | None]:
             if op.id != prior.id:
                 return read(op, revision)
-            future: Future[RevisionDetail] = Future()
+            future: Future[CompleteChanges | None] = Future()
             pending.append(future)
             return future
 
@@ -129,13 +135,13 @@ def test_selected_revision_name_is_historical_and_late_reads_are_fenced(
             len(pending) == 1 and "Historical <A&B>" not in page.details.toPlainText()
         )
         page.table.selectRow(0)
-        pending[0].set_result(RevisionDetail(recipe_name="Wrong selection"))
+        pending[0].set_result(CompleteChanges("valid", (), "Wrong selection"))
         until(lambda: "Historical <A&B>" in page.details.toPlainText())
         assert "Wrong selection" not in page.details.toPlainText()
         page.table.selectRow(1)
         assert len(pending) == 2
         owner.logout()
-        pending[1].set_result(RevisionDetail(recipe_name="Revoked session"))
+        pending[1].set_result(CompleteChanges("valid", (), "Revoked session"))
         until(lambda: not page.rows)
         assert page.details.isHidden() and not page.details.toPlainText()
         assert not page.details.toolTip() and not page.details.accessibleDescription()

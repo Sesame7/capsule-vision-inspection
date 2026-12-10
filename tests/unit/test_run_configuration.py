@@ -53,6 +53,7 @@ from capsule_vision.configuration import (
     save_camera_sources,
     save_recipe,
 )
+from capsule_vision.configuration._io import ObservedConfiguration
 from capsule_vision.configuration.communication_preferences import (
     CommunicationPreferences,
     communication_publication,
@@ -127,7 +128,10 @@ def test_two_runs_exact_revisions_frozen_values_and_restart(
             CommunicationPreferences().reporting,
             publication.publish,
             evidence=RevisionEvidence(
-                "communication", "communication.json", publication.content
+                "communication",
+                "communication.json",
+                publication.content,
+                ObservedConfiguration.read(startup.data.communication),
             ),
         )
         result = run(startup)
@@ -180,7 +184,9 @@ def test_only_exact_confirmed_revision_matches(
     app = startup.application
     assert app.identity and startup.prepared
     prepared = startup.prepared
-    evidence = prepared.saved_content[0]
+    evidence = replace(
+        prepared.saved_content[0], before=ObservedConfiguration("missing")
+    )
     audit = app.identity.audit
     op = AuditOperation(
         "saved-actor", "Recorded Engineer", "recipe.save", evidence.resource
@@ -361,7 +367,10 @@ def test_reporting_selection_is_frozen_across_warmup(
         first.reporting,
         publication.publish,
         evidence=RevisionEvidence(
-            "communication", "communication.json", publication.content
+            "communication",
+            "communication.json",
+            publication.content,
+            ObservedConfiguration.read(startup.data.communication),
         ),
     )
     session = FakeSession(automatic_start=False)
@@ -380,7 +389,10 @@ def test_reporting_selection_is_frozen_across_warmup(
             second.reporting,
             newer.publish,
             evidence=RevisionEvidence(
-                "communication", "communication.json", newer.content
+                "communication",
+                "communication.json",
+                newer.content,
+                ObservedConfiguration.read(startup.data.communication),
             ),
         )
     finally:
@@ -415,9 +427,15 @@ def test_all_prepared_resources_match_without_using_pending_latest(
     assert app.identity and startup.prepared
     audit = app.identity.audit
     expected: dict[str, str] = {}
-    for evidence in startup.prepared.saved_content:
+    actions = {
+        "recipe": "recipe.save",
+        "machine": "vision.layout",
+        "sources": "vision.sources",
+    }
+    for resource in startup.prepared.saved_content:
+        evidence = replace(resource, before=ObservedConfiguration("missing"))
         op = AuditOperation(
-            "engineer", "Engineer", "configuration.save", evidence.resource
+            "engineer", "Engineer", actions[evidence.artifact], evidence.resource
         )
         audit.intent(op, evidence).result(WAIT)
         audit.complete(op, "success").result(WAIT)

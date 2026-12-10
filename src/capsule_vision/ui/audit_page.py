@@ -8,11 +8,9 @@ from typing import cast
 from PySide6.QtCore import Qt, Slot
 
 from capsule_vision.application.audit import (
-    NO_REVISION_DETAIL,
     REVISION_ARTIFACTS,
     AuditQuery,
     AuditRecord,
-    RevisionDetail,
 )
 from capsule_vision.application.audit_presentation import (
     CONFIGURATION_ACTIONS,
@@ -30,6 +28,7 @@ from capsule_vision.application.audit_presentation import (
     target_caption,
     unsuccessful_login,
 )
+from capsule_vision.application.configuration_changes import CompleteChanges
 from capsule_vision.application.history import ProductionHistory
 from capsule_vision.application.identity import LocalIdentity
 from capsule_vision.application.identity_models import IdentityError, Role
@@ -71,7 +70,7 @@ class AuditPage(HistoryEventTable):
         self.rows: tuple[AuditRecord, ...] = ()
         self._token = 0
         self._detail_key = ""
-        self._revision_detail = NO_REVISION_DETAIL
+        self._revision_detail: CompleteChanges | None = None
         self._detail_unavailable = False
         self._revision: int | None = None
         self._query = AuditQuery()
@@ -99,7 +98,7 @@ class AuditPage(HistoryEventTable):
         self._token += 1
         self._revision = None
         self._detail_key = ""
-        self._revision_detail = NO_REVISION_DETAIL
+        self._revision_detail = None
         self._reading = False
         self._read_error = ""
         self.rows = ()
@@ -168,7 +167,7 @@ class AuditPage(HistoryEventTable):
         self._query = query
         self._token += 1
         self._detail_key = ""
-        self._revision_detail = NO_REVISION_DETAIL
+        self._revision_detail = None
         if self.identity is None:
             self.clear()
             return
@@ -212,8 +211,9 @@ class AuditPage(HistoryEventTable):
             self.clear()
             return
         if token == self._detail_key:
-            if isinstance(result, RevisionDetail):
-                self._revision_detail = result
+            self._revision_detail = (
+                result if isinstance(result, CompleteChanges) else None
+            )
             self._detail_unavailable = error is not None
             self.refresh_status()
             self._details()
@@ -303,7 +303,7 @@ class AuditPage(HistoryEventTable):
         row = self.table.currentRow()
         if not self.table.selectedItems() or not 0 <= row < len(self.rows):
             self._detail_key = ""
-            self._revision_detail = NO_REVISION_DETAIL
+            self._revision_detail = None
             self.clear_details()
             return
         if self.identity is None or self._revision is None or not self._can_review():
@@ -314,7 +314,7 @@ class AuditPage(HistoryEventTable):
         key = f"{self._token}/{op.id}"
         if self._detail_key != key:
             self._detail_key = key
-            self._revision_detail = NO_REVISION_DETAIL
+            self._revision_detail = None
             self._detail_unavailable = False
             if op.action in REVISION_ARTIFACTS:
                 try:
@@ -333,7 +333,7 @@ class AuditPage(HistoryEventTable):
             return
         if op.action in CONFIGURATION_ACTIONS:
             config = configuration_details(
-                record, self.language, labels=self._revision_detail
+                record, self.language, comparison=self._revision_detail
             )
             self.show_details(
                 self.language,

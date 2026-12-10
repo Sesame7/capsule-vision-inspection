@@ -10,18 +10,25 @@ from hashlib import sha256
 from itertools import zip_longest
 from pathlib import Path
 from queue import Queue
-from sqlite3 import connect
 from threading import Event, Lock, Thread
 from typing import cast
 from uuid import uuid4
 
 from capsule_vision.communication.fins import MAX_WRITE_WORDS
 from capsule_vision.communication.modbus_tcp import MAX_WRITE_REGISTERS
-from capsule_vision.configuration import load_camera_sources, load_machine_layout
-from capsule_vision.configuration._io import ObservedConfiguration, decode_json
-from capsule_vision.configuration.models import text as configuration_text
+from capsule_vision.configuration._io import ObservedConfiguration
 from capsule_vision.diagnostics import RuntimeDiagnostics
 
+from . import _audit_integrity as integrity
+from ._audit_integrity import (
+    OP_COLUMNS,
+    REV_COLUMNS,
+    StoredRevision,
+    connect,
+)
+from ._audit_integrity import (
+    REVISION_ARTIFACTS as REVISION_ARTIFACTS,
+)
 from .configuration_changes import CompleteChanges, complete_changes
 from .identity_models import (
     AuthorizationError,
@@ -215,47 +222,6 @@ class ConfigurationRevision:
         return self.record.outcome == "success"
 
 
-@dataclass(frozen=True, slots=True)
-class RevisionDetail:
-    recipe_name: str = ""
-    cameras: tuple[str, ...] = ()
-    channels: tuple[tuple[int, ...], ...] = ()
-    comparison: CompleteChanges | None = None
-
-    @classmethod
-    def from_content(
-        cls, artifact: str, resource: str, content: bytes
-    ) -> RevisionDetail:
-        if artifact == "recipe":
-            # A saved name does not depend on today's process parameter catalog.
-            obj = decode_json(content.decode("utf-8"))
-            if isinstance(obj, dict):
-                name = cast(dict[str, object], obj).get("display_name")
-                return cls(recipe_name=configuration_text(name, "display_name"))
-            return cls()
-        if artifact == "sources":
-            sources = load_camera_sources(Path(resource), content=content)
-            return cls(cameras=tuple(c.camera_id for c in sources.cameras))
-        if artifact != "machine":
-            return cls()
-        machine = load_machine_layout(Path(resource), content=content)
-        return cls(
-            cameras=machine.layout.camera_ids,
-            channels=tuple(
-                tuple(s.channel_id for s in c.slots) for c in machine.layout.cameras
-            ),
-        )
-
-
-NO_REVISION_DETAIL = RevisionDetail()
-REVISION_ARTIFACTS = {
-    "recipe.save": "recipe",
-    "vision.layout": "machine",
-    "vision.sources": "sources",
-    "communication.save": "communication",
-}
-
-
 def _verified_content(content: bytes, digest: str) -> bytes:
     if sha256(content).hexdigest() != digest:
         raise ValueError("Configuration revision hash mismatch")
@@ -320,60 +286,6 @@ def error_outcome(error: BaseException) -> str:
     return "failed"
 
 
-def _open_schema(db: sqlite3.Connection) -> None:
-    with db:
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version != 3:
-            db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-        if (
-            version == 0
-            and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
-        ):
-            for sql in (
-                """CREATE TABLE operations(id TEXT PRIMARY KEY, utc TEXT NOT NULL,
-                    actor_id TEXT NOT NULL, username TEXT NOT NULL, action TEXT NOT NULL,
-                    target TEXT NOT NULL, old_value TEXT NOT NULL, new_value TEXT NOT NULL)""",
-                "CREATE INDEX audit_time ON operations(utc)",
-                "CREATE INDEX audit_actor ON operations(username)",
-                "CREATE INDEX audit_actor_id ON operations(actor_id)",
-                "CREATE INDEX audit_action ON operations(action)",
-                """CREATE TABLE completions(id TEXT PRIMARY KEY REFERENCES operations(id),
-                    utc TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL)""",
-                """CREATE TABLE configuration_revisions(id TEXT PRIMARY KEY REFERENCES operations(id),
-                    artifact TEXT NOT NULL, resource TEXT NOT NULL, sha256 TEXT NOT NULL, content BLOB NOT NULL)""",
-                "CREATE INDEX revision_resource ON configuration_revisions(artifact,resource)",
-                """CREATE TRIGGER revision_immutable_update BEFORE UPDATE ON configuration_revisions
-                    BEGIN SELECT RAISE(ABORT,'Immutable configuration revision'); END""",
-                """CREATE TRIGGER revision_immutable_delete BEFORE DELETE ON configuration_revisions
-                    BEGIN SELECT RAISE(ABORT,'Immutable configuration revision'); END""",
-            ):
-                db.execute(sql)
-            version = 2
-        if version not in (2, 3):
-            raise AuditUnavailable("Unsupported audit database")
-        db.execute(
-            "SELECT o.id,o.utc,actor_id,username,action,target,old_value,new_value,c.utc,outcome,detail FROM operations o LEFT JOIN completions c USING(id) LIMIT 0"
-        )
-        db.execute(
-            "SELECT id,artifact,resource,sha256,content FROM configuration_revisions LIMIT 0"
-        )
-        if version == 2:
-            for column in (
-                "before_state TEXT NOT NULL DEFAULT 'legacy' CHECK(before_state IN ('legacy','missing','unavailable','valid'))",
-                "before_sha256 TEXT",
-                """before_content BLOB CHECK(
-                    (before_content IS NULL AND before_sha256 IS NULL AND before_state != 'valid') OR
-                    (typeof(before_content)='blob' AND typeof(before_sha256)='text'
-                     AND length(before_sha256)=64 AND before_state IN ('valid','unavailable')))""",
-            ):
-                db.execute("ALTER TABLE configuration_revisions ADD COLUMN " + column)
-            db.execute("PRAGMA user_version=3")
-        db.execute(
-            "SELECT before_state,before_sha256,before_content FROM configuration_revisions LIMIT 0"
-        )
-
-
 class AuditTrail:
     def __init__(
         self,
@@ -420,6 +332,8 @@ class AuditTrail:
                 return
             try:
                 with db:
+                    if write:
+                        db.execute("BEGIN IMMEDIATE")
                     result = fn(db)
             except (IdentityError, CancelledError) as exc:
                 done.set_exception(exc)
@@ -459,10 +373,28 @@ class AuditTrail:
         try:
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
+                if not self.path.exists() and any(
+                    sidecar.exists()
+                    for sidecar in integrity.sqlite_files(self.path)[1:]
+                ):
+                    raise AuditUnavailable(
+                        "Audit database missing with retained SQLite sidecars"
+                    )
+                try:
+                    self.path.touch(exist_ok=False)
+                except FileExistsError:
+                    fresh = False
+                    integrity.check_before_open(self.path)
+                else:
+                    fresh = True
                 db = connect(self.path, timeout=1)
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("PRAGMA synchronous=FULL")
-                _open_schema(db)
+                with db:
+                    db.execute("BEGIN IMMEDIATE" if fresh else "BEGIN")
+                    if fresh:
+                        integrity.create_schema(db)
+                    integrity.verify(db)
             except Exception as exc:
                 if db is not None:
                     db.close()
@@ -482,17 +414,65 @@ class AuditTrail:
                 db.close()
 
     @staticmethod
-    def _intent(db: sqlite3.Connection, op: AuditOperation) -> None:
+    def _intent(
+        db: sqlite3.Connection,
+        op: AuditOperation,
+        evidence: RevisionEvidence | None = None,
+    ) -> None:
         values = op.values()
-        if not db.execute(
-            "INSERT INTO operations VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
-            values,
-        ).rowcount:
-            if (
-                db.execute("SELECT * FROM operations WHERE id=?", (op.id,)).fetchone()
-                != values
-            ):
+        revision = None
+        if evidence is not None:
+            prior = evidence.before
+            if prior is None:
+                raise ValueError("Configuration revision requires a source observation")
+            revision = StoredRevision(
+                evidence.artifact,
+                evidence.resource,
+                evidence.sha256,
+                evidence.content,
+                prior.state,
+                sha256(prior.content).hexdigest()
+                if prior.content is not None
+                else None,
+                prior.content,
+            )
+            revision.check_association(op.action, op.target)
+        existing = db.execute(
+            f"SELECT {OP_COLUMNS} FROM operations WHERE id=?", (op.id,)
+        ).fetchone()
+        if existing is not None:
+            if existing != values:
                 raise ValueError("Conflicting audit operation identity")
+            if (
+                revision is not None
+                and db.execute(
+                    f"SELECT {REV_COLUMNS} FROM configuration_revisions WHERE id=?",
+                    (op.id,),
+                ).fetchone()
+                != revision
+            ):
+                raise ValueError("Conflicting configuration revision identity")
+            return
+        link = integrity.append_link(
+            db, "intent", integrity.intent_fields(values, revision)
+        )
+        if (
+            db.execute(
+                f"INSERT INTO operations (sequence,digest,{OP_COLUMNS}) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (*link, *values),
+            ).rowcount
+            != 1
+        ):
+            raise ValueError("Audit intent insert failed")
+        if (
+            revision is not None
+            and db.execute(
+                f"INSERT INTO configuration_revisions (id,{REV_COLUMNS}) VALUES(?,?,?,?,?,?,?,?)",
+                (op.id, *revision),
+            ).rowcount
+            != 1
+        ):
+            raise ValueError("Audit configuration revision insert failed")
 
     @staticmethod
     def _terminal(
@@ -511,58 +491,28 @@ class AuditTrail:
             "cancelled",
         }:
             raise ValueError("Invalid audit outcome")
-        if not db.execute(
-            "INSERT INTO completions VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING",
-            (op.id, stamp, outcome, detail),
-        ).rowcount:
-            if db.execute(
-                "SELECT outcome,detail FROM completions WHERE id=?", (op.id,)
-            ).fetchone() != (outcome, detail):
+        existing = db.execute(
+            "SELECT outcome,detail FROM completions WHERE id=?", (op.id,)
+        ).fetchone()
+        if existing is not None:
+            if existing != (outcome, detail):
                 raise ValueError("Conflicting audit completion")
+            return
+        fields = (op.id, stamp, outcome, detail)
+        link = integrity.append_link(db, "completion", fields)
+        if (
+            db.execute(
+                "INSERT INTO completions (sequence,digest,id,utc,outcome,detail) VALUES(?,?,?,?,?,?)",
+                (*link, *fields),
+            ).rowcount
+            != 1
+        ):
+            raise ValueError("Audit completion insert failed")
 
     def intent(
         self, op: AuditOperation, evidence: RevisionEvidence | None = None
     ) -> Future[None]:
-        def begin(db: sqlite3.Connection) -> None:
-            existing = db.execute(
-                "SELECT 1 FROM operations WHERE id=?", (op.id,)
-            ).fetchone()
-            if (
-                evidence is not None
-                and existing
-                and not db.execute(
-                    "SELECT 1 FROM configuration_revisions WHERE id=?", (op.id,)
-                ).fetchone()
-            ):
-                raise ValueError("Revision evidence must accompany the original intent")
-            self._intent(db, op)
-            if evidence is not None:
-                prior = evidence.before
-                content = prior.content if prior is not None else None
-                values = (
-                    op.id,
-                    evidence.artifact,
-                    evidence.resource,
-                    evidence.sha256,
-                    evidence.content,
-                    prior.state if prior is not None else "legacy",
-                    sha256(content).hexdigest() if content is not None else None,
-                    content,
-                )
-                if not db.execute(
-                    "INSERT INTO configuration_revisions(id,artifact,resource,sha256,content,before_state,before_sha256,before_content) "
-                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
-                    values,
-                ).rowcount:
-                    if (
-                        db.execute(
-                            "SELECT * FROM configuration_revisions WHERE id=?", (op.id,)
-                        ).fetchone()
-                        != values
-                    ):
-                        raise ValueError("Conflicting configuration revision identity")
-
-        return self._submit(begin)
+        return self._submit(lambda db: self._intent(db, op, evidence))
 
     def complete(
         self, op: AuditOperation, outcome: str, detail: str = ""
@@ -571,7 +521,9 @@ class AuditTrail:
 
         def finish(db: sqlite3.Connection) -> None:
             if (
-                db.execute("SELECT * FROM operations WHERE id=?", (op.id,)).fetchone()
+                db.execute(
+                    f"SELECT {OP_COLUMNS} FROM operations WHERE id=?", (op.id,)
+                ).fetchone()
                 != op.values()
             ):
                 raise ValueError("Unknown or conflicting audit operation identity")
@@ -751,50 +703,30 @@ class AuditTrail:
 
     def revision_detail(
         self, operation: AuditOperation, revision: int
-    ) -> Future[RevisionDetail]:
+    ) -> Future[CompleteChanges | None]:
         """Verify and compare this intent's files on the Audit owner before delivery."""
         revision = self._authorize_review(revision)
 
-        def read(db: sqlite3.Connection) -> RevisionDetail:
+        def read(db: sqlite3.Connection) -> CompleteChanges | None:
             self._authorize_review(revision)
             artifact = REVISION_ARTIFACTS[operation.action]
             row = db.execute(
-                "SELECT content,sha256,before_state,before_sha256,before_content FROM configuration_revisions "
-                "WHERE id=? AND artifact=? AND resource=?",
+                f"SELECT {REV_COLUMNS} FROM configuration_revisions WHERE id=? AND artifact=? AND resource=?",
                 (operation.id, artifact, operation.target),
             ).fetchone()
-            labels = NO_REVISION_DETAIL
+            changes = None
             if row is not None:
-                content = _verified_content(bytes(row[0]), row[1])
-                state, digest, raw = row[2:]
-                if state == "legacy":
-                    try:
-                        labels = RevisionDetail.from_content(
-                            artifact, operation.target, content
-                        )
-                    except ValueError, RecursionError:
-                        # Historical summaries are independent of their optional display labels.
-                        pass
-                else:
-                    if state not in ("valid", "missing", "unavailable") or (
-                        (raw is None) != (digest is None)
-                        or (state == "valid" and raw is None)
-                        or (state == "missing" and raw is not None)
-                    ):
-                        raise ValueError("Invalid observed configuration evidence")
-                    prior = (
-                        _verified_content(bytes(raw), digest)
-                        if raw is not None
-                        else None
-                    )
-                    comparison = complete_changes(
-                        artifact, operation.target, state, prior, content
-                    )
-                    labels = RevisionDetail(
-                        recipe_name=comparison.recipe_name, comparison=comparison
-                    )
+                stored = StoredRevision(*row)
+                stored.verify_content()
+                changes = complete_changes(
+                    artifact,
+                    operation.target,
+                    stored.before_state,
+                    stored.before_content,
+                    stored.content,
+                )
             self._authorize_review(revision)
-            return labels
+            return changes
 
         return self._submit(read, write=False)
 

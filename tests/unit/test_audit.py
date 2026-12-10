@@ -195,12 +195,21 @@ def test_bounded_owner_drains_and_keeps_unresolved_on_overload(
         assert db.execute("SELECT count(*) FROM completions").fetchone() == (0,)
 
 
+@pytest.mark.parametrize(
+    "tampered", [False, True], ids=["unavailable-store", "integrity-failure"]
+)
 def test_unavailable_intent_blocks_mutations_but_allows_login_run_stop(
     tmp_path: Path,
+    tampered: bool,
 ) -> None:
     path = tmp_path / "security.sqlite3"
-    (tmp_path / "audit.sqlite3").mkdir()
+    audit_path = tmp_path / "audit.sqlite3"
+    if not tampered:
+        audit_path.mkdir()
     initialize_administrator(path, "Admin", TEST_PASSWORD)
+    if tampered:
+        with closing(sqlite3.connect(audit_path)) as db, db:
+            db.execute("UPDATE operations SET target='altered'")
     identity = LocalIdentity(path)
     app = ProductionApplication(
         lambda _p, _g: FakeSession(),

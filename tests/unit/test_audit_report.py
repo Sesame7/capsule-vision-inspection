@@ -24,12 +24,10 @@ from capsule_vision.application.account_maintenance import initialize_administra
 from capsule_vision.application.audit import (
     AUDIT_CHANGE_LIMIT,
     CONFIGURATION_SUMMARY_VALUE_LENGTH,
-    NO_REVISION_DETAIL,
     AuditAccount,
     AuditOperation,
     AuditQuery,
     AuditRecord,
-    RevisionDetail,
 )
 from capsule_vision.application.audit_presentation import (
     ACTION_CAPTIONS,
@@ -47,6 +45,10 @@ from capsule_vision.application.audit_report import (
     NoAuditRecords,
     capture,
     details,
+)
+from capsule_vision.application.configuration_changes import (
+    CompleteChanges,
+    FieldChange,
 )
 from capsule_vision.application.history import ProductionHistory
 from capsule_vision.application.identity import LocalIdentity
@@ -901,7 +903,6 @@ def test_local_configuration_identifies_only_supported_camera_and_channel_rows()
         field: str,
         before: str = "",
         after: str = "",
-        labels: RevisionDetail = NO_REVISION_DETAIL,
     ) -> str:
         entry = AuditRecord(
             1,
@@ -912,18 +913,14 @@ def test_local_configuration_identifies_only_supported_camera_and_channel_rows()
             "",
             "",
         )
-        table = configuration_details(entry, "en", labels=labels).tables[0]
+        table = configuration_details(entry, "en").tables[0]
         return table.rows[-1][0]
 
     folder = "cameras[0].folder"
-    sparse = RevisionDetail(cameras=("CAM4",))
-    assert caption("vision.sources", folder, labels=sparse) == "CAM4 · Image folder"
     assert caption("vision.sources", folder) == "Cameras [0] · Image folder"
     id_field = "cameras[0].camera_id = "
     assert (
-        caption(
-            "vision.sources", folder, id_field + "CAM1\n", id_field + "CAM4\n", sparse
-        )
+        caption("vision.sources", folder, id_field + "CAM1\n", id_field + "CAM4\n")
         == "Cameras [0] · Image folder"
     )
     assert (
@@ -931,24 +928,19 @@ def test_local_configuration_identifies_only_supported_camera_and_channel_rows()
         == "CAM4 · Image folder"
     )
     field = "layout.cameras[1].slots[2].rect.height"
-    layout = RevisionDetail(
-        cameras=("CAM1", "CAM2"), channels=((1, 2, 3, 4, 5, 6), (7, 8, 9, 10, 11, 12))
-    )
-    assert (
-        caption("vision.layout", field, labels=layout)
-        == "CAM2 · CH09 · Height (pixels)"
-    )
-    conflict = "layout.cameras[1].slots[2].channel_id = 32\n"
-    assert "CH09" not in caption("vision.layout", field, conflict, conflict, layout)
+    ids = "layout.cameras[1].camera_id = CAM2\nlayout.cameras[1].slots[2].channel_id = 9\n"
+    assert caption("vision.layout", field, ids, ids) == "CAM2 · CH09 · Height (pixels)"
     conflict = "layout.cameras[1].slots[2].slot = 3\n"
-    assert "CH09" not in caption("vision.layout", field, conflict, conflict, layout)
+    assert "CH09" not in caption("vision.layout", field, ids, ids + conflict)
 
 
 def test_verified_recipe_name_respects_requested_values_and_existing_name_row() -> None:
     op = operation("recipe.save", "local", 0, "product_code = A", "product_code = B")
     record = AuditRecord(1, op, "unresolved", "", "")
-    labels = RevisionDetail(recipe_name="Line 2")
-    local = configuration_details(record, "en", labels=labels)
+    changes = CompleteChanges(
+        "valid", (FieldChange("product_code", "", "A", "B"),), "Line 2"
+    )
+    local = configuration_details(record, "en", comparison=changes)
     assert local.notices == ("Recipe name · Requested value · Line 2",)
     renamed = replace(
         record,
@@ -956,7 +948,13 @@ def test_verified_recipe_name_respects_requested_values_and_existing_name_row() 
             op, before="display_name = Line 1", after="display_name = Line 2"
         ),
     )
-    local = configuration_details(renamed, "en", labels=labels)
+    local = configuration_details(
+        renamed,
+        "en",
+        comparison=replace(
+            changes, rows=(FieldChange("display_name", "", "Line 1", "Line 2"),)
+        ),
+    )
     assert not local.notices and local.tables[0].rows == (
         ("Recipe name", "Line 1", "Line 2"),
     )
