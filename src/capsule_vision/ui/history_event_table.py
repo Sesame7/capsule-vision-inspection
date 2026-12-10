@@ -1,8 +1,9 @@
 """Local calendar presentation and the two read-only event tables in Records."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from html import escape
+from itertools import islice
 from math import ceil
 
 from PySide6.QtCore import (
@@ -12,8 +13,10 @@ from PySide6.QtCore import (
     QObject,
     QSize,
     Qt,
+    QTimer,
     QTimeZone,
 )
+from PySide6.QtGui import QTextTable
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -187,6 +190,8 @@ class RecordsPage(QWidget):
 
 
 class HistoryEventTable(RecordsPage):
+    _DETAIL_BATCH = 48
+
     def __init__(self, name: str) -> None:
         super().__init__(name)
         root = self.layout()
@@ -211,6 +216,10 @@ class HistoryEventTable(RecordsPage):
         self.table.viewport().installEventFilter(self)
         root.addWidget(self.table, 3)
         self.details = QTextEdit()
+        self._detail_timer = QTimer(self)
+        self._detail_timer.timeout.connect(self._append_detail_rows)
+        self._pending_rows: Iterator[tuple[str, ...]] = iter(())
+        self._pending_table: QTextTable | None = None
         self.details.setObjectName("recordDetails")
         self.details.setReadOnly(True)
         self.details.setTabChangesFocus(True)
@@ -252,8 +261,31 @@ class HistoryEventTable(RecordsPage):
             self.table.setItem(row, column, item)
 
     def clear_details(self) -> None:
+        self._stop_detail_rows()
         self.details.clear()
+        self.details.setToolTip("")
+        self.details.setAccessibleDescription("")
         self.details.hide()
+
+    def _stop_detail_rows(self) -> None:
+        self._detail_timer.stop()
+        self._pending_table = None
+        self._pending_rows = iter(())
+
+    def _append_detail_rows(self) -> None:
+        table = self._pending_table
+        batch = tuple(islice(self._pending_rows, self._DETAIL_BATCH))
+        if table is None or not batch:
+            self._stop_detail_rows()
+            return
+        cursor = table.lastCursorPosition()
+        cursor.beginEditBlock()
+        first = table.rows()
+        table.appendRows(len(batch))
+        for row, values in enumerate(batch, start=first):
+            for column, value in enumerate(values):
+                table.cellAt(row, column).firstCursorPosition().insertText(value)
+        cursor.endEditBlock()
 
     def show_details(
         self,
@@ -262,12 +294,16 @@ class HistoryEventTable(RecordsPage):
         *,
         tables: tuple[AuditDetailTable, ...] = (),
         notices: tuple[str, ...] = (),
+        description: str = "",
         caption: Callable[[str, Language], str] = text,
     ) -> None:
+        self._stop_detail_rows()
         leading = "right" if self.isRightToLeft() else "left"
         direction = "rtl" if self.isRightToLeft() else "ltr"
         lines = [f"<p style='margin: 2px 0'>{escape(notice)}</p>" for notice in notices]
         for table in tables:
+            visible = iter(table.rows)
+            progressive = len(tables) == 1 and len(table.rows) > self._DETAIL_BATCH
             widths = (28, 36, 36) if len(table.headers) == 3 else (40, 60)
             headings = "".join(
                 f'<th align="{leading}" width="{width}%">{escape(value)}</th>'
@@ -282,8 +318,12 @@ class HistoryEventTable(RecordsPage):
                     for value in row
                 )
                 + "</tr>"
-                for row in table.rows
+                for row in (
+                    islice(visible, self._DETAIL_BATCH) if progressive else visible
+                )
             )
+            if progressive:
+                self._pending_rows = visible
             lines.append(
                 f'<table dir="{direction}" width="100%" cellpadding="3" cellspacing="1">'
                 f"<tr>{headings}</tr>{rows}</table>"
@@ -298,7 +338,14 @@ class HistoryEventTable(RecordsPage):
             self.clear_details()
             return
         self.details.show()
+        self.details.setToolTip(description)
+        self.details.setAccessibleDescription(description)
         self.details.setHtml("".join(lines))
+        if len(tables) == 1 and len(tables[0].rows) > self._DETAIL_BATCH:
+            frame = self.details.document().rootFrame().childFrames()[0]
+            assert isinstance(frame, QTextTable)
+            self._pending_table = frame
+            self._detail_timer.start(0)
         height = (
             ceil(self.details.document().size().height())
             + 2 * self.details.frameWidth()

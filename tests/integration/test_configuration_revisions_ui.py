@@ -20,6 +20,7 @@ from tests.support.startup import TEST_PASSWORD, authenticated_startup
 
 from capsule_vision.application import ApplicationStateError, PreparedConfiguration
 from capsule_vision.application.audit import AuditQuery
+from capsule_vision.application.audit_presentation import configuration_details
 from capsule_vision.application.editing import RecipeEditorSession
 from capsule_vision.application.production_application import (
     SourceProductionApplication,
@@ -39,7 +40,9 @@ from capsule_vision.configuration import (
     load_recipe,
 )
 from capsule_vision.configuration.communication_preferences import (
+    CommunicationPreferences,
     WebPreferences,
+    communication_publication,
     load_communication_preferences,
 )
 from capsule_vision.localization.catalog import text
@@ -48,6 +51,70 @@ from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.main_window import MainWindow
 from capsule_vision.web.runtime import WebRuntime
+
+
+@pytest.mark.parametrize("prior", ["valid", "missing", "invalid", "unreadable"])
+def test_connections_save_records_exact_prior_state_and_keeps_repair(
+    settings_window: tuple[Startup, MainWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    prior: str,
+) -> None:
+    startup, window = settings_window
+    page, path = window.communication, startup.data.communication
+    owner = startup.application.identity
+    assert owner and not path.exists()
+    raw = communication_publication(path, CommunicationPreferences()).content + b" \n"
+    if prior == "invalid":
+        raw = b""  # A readable empty file still has a digest.
+    if prior != "missing":
+        path.write_bytes(raw)
+    if prior == "unreadable":
+        read = Path.read_bytes
+
+        def refuse_old(file: Path) -> bytes:
+            content = read(file)
+            if file == path and content == raw:
+                raise PermissionError(13, "isolated prior file unavailable")
+            return content
+
+        monkeypatch.setattr(Path, "read_bytes", refuse_old)
+    page.port.setValue(19641)
+    page.running_address.setValue(216)
+    page.persist_settings()
+    until(lambda: not page.busy)
+    (revision,) = owner.audit.revisions("communication", path.name).result(WAIT)
+    assert revision.confirmed
+    observed = raw if prior in ("valid", "invalid") else None
+    state = "unavailable" if prior in ("invalid", "unreadable") else prior
+    with closing(sqlite3.connect(startup.data.audit)) as db:
+        assert db.execute(
+            "SELECT before_state,before_content,before_sha256,content FROM configuration_revisions"
+        ).fetchone() == (
+            state,
+            observed,
+            sha256(observed).hexdigest() if observed is not None else None,
+            path.read_bytes(),
+        )
+    detail = owner.audit.revision_detail(
+        revision.record.operation, owner.snapshot().revision
+    ).result(WAIT)
+    assert detail.comparison and detail.comparison.before_state == state
+    rendered = configuration_details(revision.record, "en", labels=detail)
+    table = rendered.tables[0]
+    if prior == "valid":
+        assert ("Run bit", "W16.1", "W216.1") in table.rows
+        assert ("Diagnostics · Port", "9600", "19641") in table.rows
+    else:
+        note = (
+            "audit_config_missing_file"
+            if prior == "missing"
+            else "audit_config_unreadable"
+        )
+        assert any(text(note, "en") in notice for notice in rendered.notices)
+        assert len(table.headers) == 2 and ("Run bit", "W216.1") in table.rows
+    page.persist_settings()
+    until(lambda: not page.busy)
+    assert owner.audit.revisions("communication", path.name).result(WAIT) == (revision,)
 
 
 @pytest.fixture

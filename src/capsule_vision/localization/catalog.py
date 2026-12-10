@@ -346,6 +346,10 @@ STRINGS: dict[str, tuple[str, str]] = {
     "audit_recorded_before": ("记录值 · 变更前", "Recorded value · Before"),
     "audit_recorded_after": ("记录值 · 变更后", "Recorded value · After"),
     "audit_recorded_requested": ("记录值 · 请求值", "Recorded value · Requested"),
+    "audit_config_summary_short": (
+        "更改摘要可能不完整。",
+        "Change summary may be incomplete.",
+    ),
     "audit_config_summary_incomplete": (
         "配置摘要可能不完整。最多记录 {fields} 个字段，每个值最多 {value} 个字符，每侧最多 {side} 个字符。",
         "Configuration summary may be incomplete. Limits are {fields} fields, {value} characters per value and {side} characters per side.",
@@ -356,6 +360,14 @@ STRINGS: dict[str, tuple[str, str]] = {
     ),
     "audit_config_missing_file": ("配置文件缺失", "Configuration file missing"),
     "audit_config_unreadable": ("无法读取配置文件", "Configuration file unreadable"),
+    "audit_config_detail_unavailable": (
+        "无法验证完整变更。当前显示已记录的摘要。",
+        "Complete changes could not be verified. Showing the recorded summary.",
+    ),
+    "audit_config_source_changed": (
+        "配置在发布前已更改，本次保存未发布。",
+        "The configuration changed before publication. This Save was not published.",
+    ),
     "audit_config_no_field_values": (
         "未记录各字段值",
         "No individual field values recorded",

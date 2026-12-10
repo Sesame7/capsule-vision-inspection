@@ -15,7 +15,7 @@ from capsule_vision.inspection.production import (
 )
 from capsule_vision.inspection.production.capsule import CapsuleSettings
 
-from ._io import ConfigurationPublication
+from ._io import ConfigurationPublication, ObservedConfiguration
 from .errors import ConfigurationError, ConfigurationIOError
 from .models import (
     CheckConfiguration,
@@ -296,12 +296,18 @@ class MachineLayoutDraft:
     ) -> None:
         if self.path is None:
             raise ValueError("No machine layout persistence path configured")
+        observed = ObservedConfiguration.read(self.path)
         if self._file_present:
-            if not self.persisted or load_machine_layout(self.path) != self.saved:
+            if (
+                not self.persisted
+                or observed.content is None
+                or load_machine_layout(self.path, content=observed.content)
+                != self.saved
+            ):
                 raise ConfigurationError(
                     "MachineLayout changed/invalid on disk; reload before Save"
                 )
-        elif self.path.exists():
+        elif observed.state != "missing":
             raise ConfigurationError(
                 "MachineLayout appeared on disk; reload before Save"
             )
@@ -317,7 +323,9 @@ class MachineLayoutDraft:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise ConfigurationIOError(f"Machine directory: {exc}") from exc
-        publication = machine_publication(self.path, definition)
+        publication = replace(
+            machine_publication(self.path, definition), observed=observed
+        )
         if publish is None:
             publication.publish()
         else:
@@ -386,18 +394,26 @@ class CameraSourceDraft:
     def save(
         self, *, publish: Callable[[ConfigurationPublication], None] | None = None
     ) -> None:
+        observed = ObservedConfiguration.read(self.path)
         if self._file_present:
-            if not self.persisted or load_camera_sources(self.path) != self.saved:
+            if (
+                not self.persisted
+                or observed.content is None
+                or load_camera_sources(self.path, content=observed.content)
+                != self.saved
+            ):
                 raise ConfigurationError(
                     "Sources changed/invalid on disk; reload before Save"
                 )
-        elif self.path.exists():
+        elif observed.state != "missing":
             raise ConfigurationError("Sources appeared on disk; reload before Save")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise ConfigurationIOError(f"Sources directory: {exc}") from exc
-        publication = sources_publication(self.path, self.definition)
+        publication = replace(
+            sources_publication(self.path, self.definition), observed=observed
+        )
         if publish is None:
             publication.publish()
         else:

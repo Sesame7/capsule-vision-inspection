@@ -13,7 +13,12 @@ from capsule_vision.configuration import (
     load_recipe,
     save_recipe,
 )
-from capsule_vision.configuration._io import atomic_write, read_json
+from capsule_vision.configuration._io import (
+    ConfigurationSourceChanged,
+    ObservedConfiguration,
+    atomic_write,
+    read_json,
+)
 from capsule_vision.configuration.communication_preferences import (
     CommunicationPreferences,
     load_communication_preferences,
@@ -77,6 +82,40 @@ def test_exclusive_publication_never_overwrites_existing_target(tmp_path: Path) 
         atomic_write(path, "replacement", exclusive=True)
     assert path.read_text(encoding="utf-8") == "first"
     assert tuple(tmp_path.iterdir()) == (path,)
+
+
+@pytest.mark.parametrize(
+    ("before", "intervening"),
+    [(None, b"new external file"), (b"old", None), (b"", b"repaired elsewhere")],
+)
+def test_atomic_publication_rechecks_missing_removed_and_repaired_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    before: bytes | None,
+    intervening: bytes | None,
+) -> None:
+    path = tmp_path / "target.json"
+    if before is not None:
+        path.write_bytes(before)
+    source = (
+        ObservedConfiguration.read(path)
+        if before != b""
+        else ObservedConfiguration("unavailable", b"")
+    )
+    fsync = os.fsync
+
+    def change_after_flush(fd: int) -> None:
+        fsync(fd)
+        if intervening is None:
+            path.unlink()
+        else:
+            path.write_bytes(intervening)
+
+    monkeypatch.setattr("capsule_vision.configuration._io.os.fsync", change_after_flush)
+    with pytest.raises(ConfigurationSourceChanged):
+        atomic_write(path, b"requested", observed=source)
+    assert (path.read_bytes() if path.exists() else None) == intervening
+    assert not tuple(tmp_path.glob("*.tmp"))
 
 
 @pytest.mark.parametrize("save,context,creates_parent", SAVERS)

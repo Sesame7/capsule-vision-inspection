@@ -34,11 +34,13 @@ from .models import (
     persistent_id,
     text,
 )
-from .process_parameters import BUILTIN_PROCESS_CATALOG, ProcessCatalog
+from .process_parameters import BUILTIN_PROCESS_CATALOG, ProcessCatalog, process_values
 from .sources import CameraFolder, CameraSources
 
 
-def _object(value: object, allowed: str, required: str = "") -> dict[str, object]:
+def _object(
+    value: object, allowed: str | None, required: str = ""
+) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ConfigurationError("Expected JSON object")
     # JSON is an untyped boundary. Inspect keys before narrowing the dictionary;
@@ -47,7 +49,7 @@ def _object(value: object, allowed: str, required: str = "") -> dict[str, object
     if any(not isinstance(key, str) for key in raw):
         raise ConfigurationError("Object keys must be strings")
     result = cast(dict[str, object], raw)
-    unknown = set(result) - set(allowed.split())
+    unknown = set(result) - set(allowed.split()) if allowed is not None else set[str]()
     missing = set(required.split()) - set(result)
     if unknown or missing:
         raise ConfigurationError(
@@ -164,7 +166,7 @@ def _image_archive(value: object) -> ImageArchiveSettings:
 
 
 def _recipe(
-    value: object, path: Path, process_catalog: ProcessCatalog
+    value: object, recipe_id: str, process_catalog: ProcessCatalog | None
 ) -> RecipeDefinition:
     data = _object(
         value,
@@ -172,7 +174,7 @@ def _recipe(
         "display_name",
     )
     return RecipeDefinition(
-        _recipe_id(path),
+        recipe_id,
         _str(data["display_name"]),
         _defaults(data.get("defaults", {})),
         _optional(data.get("product_code"), _str),
@@ -185,11 +187,13 @@ def _recipe(
     )
 
 
-def _process_parameters(value: object, catalog: ProcessCatalog):
-    data = _object(value, " ".join(p.id for p in catalog.parameters))
-    return catalog.validate(
-        tuple((key, integer(raw, key, -(2**31))) for key, raw in data.items())
+def _process_parameters(value: object, catalog: ProcessCatalog | None):
+    data = _object(
+        value,
+        " ".join(p.id for p in catalog.parameters) if catalog is not None else None,
     )
+    values = tuple((key, integer(raw, key, -(2**31))) for key, raw in data.items())
+    return catalog.validate(values) if catalog is not None else process_values(values)
 
 
 def _load[T](
@@ -212,7 +216,14 @@ def load_recipe(
     process_catalog: ProcessCatalog = BUILTIN_PROCESS_CATALOG,
     content: bytes | None = None,
 ) -> RecipeDefinition:
-    return _load(path, lambda value: _recipe(value, path, process_catalog), content)
+    return _load(
+        path, lambda value: _recipe(value, _recipe_id(path), process_catalog), content
+    )
+
+
+def recorded_recipe(resource: str, content: bytes) -> RecipeDefinition:
+    """Decode a saved revision using its recorded identity and process overrides."""
+    return _recipe(decode_json(content.decode("utf-8")), resource, None)
 
 
 def load_recipe_model_reference(path: Path) -> str | None:

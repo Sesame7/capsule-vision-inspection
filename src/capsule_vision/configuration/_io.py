@@ -5,8 +5,51 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from .errors import ConfigurationIOError
+
+
+class ConfigurationSourceChanged(ConfigurationIOError):
+    """The target no longer matches the observation made for this publication."""
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedConfiguration:
+    state: Literal["valid", "missing", "unavailable"]
+    content: bytes | None = None
+    # An explicitly authorized repair may have no readable bytes to compare.
+    file_identity: tuple[int, ...] = ()
+
+    @classmethod
+    def read(
+        cls, path: Path, *, allow_unreadable: bool = False
+    ) -> ObservedConfiguration:
+        try:
+            return cls("valid", path.read_bytes())
+        except FileNotFoundError:
+            return cls("missing")
+        except OSError as exc:
+            if not allow_unreadable:
+                raise ConfigurationIOError(f"Read {path}: {exc}") from exc
+            try:
+                info = path.stat()
+            except OSError:
+                identity = ()
+            else:
+                identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+            return cls("unavailable", file_identity=identity + (exc.errno or 0,))
+
+    def revalidate(self, path: Path) -> None:
+        actual = self.read(path, allow_unreadable=True)
+        if self.content is not None:
+            if actual.content == self.content:
+                return
+        elif self == actual:
+            return
+        raise ConfigurationSourceChanged(
+            f"Configuration changed before publication: {path}; reload before Save"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,12 +61,20 @@ class ConfigurationPublication:
     exclusive: bool = False
     create_parent: bool = False
     error_context: str = "Save"
+    observed: ObservedConfiguration | None = None
 
     def publish(self) -> None:
         try:
             if self.create_parent:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write(self.path, self.content, exclusive=self.exclusive)
+            atomic_write(
+                self.path,
+                self.content,
+                exclusive=self.exclusive,
+                observed=self.observed,
+            )
+        except ConfigurationSourceChanged:
+            raise
         except (OSError, ValueError, TypeError) as exc:
             raise ConfigurationIOError(
                 f"{self.error_context} {self.path}: {exc}"
@@ -56,6 +107,7 @@ def atomic_write(
     *,
     exclusive: bool = False,
     newline: str | None = None,
+    observed: ObservedConfiguration | None = None,
 ) -> None:
     """Publish closed, flushed data; the caller owns parent and error policies."""
     temporary: Path | None = None
@@ -75,6 +127,9 @@ def atomic_write(
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        # A first Recipe's exclusive link checks absence atomically itself.
+        if observed is not None and not (exclusive and observed.state == "missing"):
+            observed.revalidate(path)
         if exclusive:
             os.link(temporary, path)
             temporary.unlink()

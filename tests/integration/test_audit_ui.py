@@ -1,7 +1,11 @@
 """The real History destination, audit reader and session fence on disposable storage."""
 
+import json
+import sqlite3
 from concurrent.futures import Future
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -25,10 +29,13 @@ from capsule_vision.application.audit import (
     AuditOperation,
     AuditQuery,
     AuditRecord,
+    RevisionDetail,
+    RevisionEvidence,
 )
 from capsule_vision.application.audit_presentation import outcome_caption
 from capsule_vision.application.history import HistoryContext
 from capsule_vision.application.identity_models import AuthorizationError, Role
+from capsule_vision.configuration._io import ObservedConfiguration
 from capsule_vision.localization.audit_wording import audit_text
 from capsule_vision.localization.catalog import text
 from capsule_vision.ui.audit_page import AuditPage
@@ -51,6 +58,184 @@ def select_account(page: AuditPage, username: str) -> None:
             assert picker.selected and picker.selected.username == username
             return
     pytest.fail("Historical account was not discovered")
+
+
+def test_selected_revision_name_is_historical_and_late_reads_are_fenced(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    startup = authenticated_startup(saved_data(tmp_path))
+    owner = startup.application.identity
+    assert owner
+    page = AuditPage(owner)
+    try:
+        prior = AuditOperation(
+            "actor",
+            "Engineer",
+            "recipe.save",
+            "local",
+            after="capsule.size.target_length = 16",
+        )
+        selected = AuditOperation(
+            "actor",
+            "Engineer",
+            "recipe.save",
+            "local",
+            before="capsule.size.target_length = 17",
+            after="capsule.size.target_length = 18",
+        )
+        for op, content, observed in (
+            (prior, b'{"display_name":"Earlier Recipe"}', None),
+            (
+                selected,
+                b'{"display_name":"Historical <A&B>","process_parameters":{"retired_key":3},"capsule":{"size":{"target_length":18}}}',
+                ObservedConfiguration(
+                    "valid",
+                    b'{"display_name":"Historical <A&B>","process_parameters":{"retired_key":3},"capsule":{"size":{"target_length":17}}}',
+                ),
+            ),
+        ):
+            owner.audit.intent(
+                op, RevisionEvidence("recipe", "local", content, observed)
+            ).result(WAIT)
+            owner.audit.complete(op, "success").result(WAIT)
+        page.set_language("en")
+        page.show()
+        page.refresh()
+        until(lambda: "Historical <A&B>" in page.details.toPlainText())
+        target = page.table.item(0, 3)
+        assert target and target.text() == "Recipe"
+        (table,) = page.details.document().rootFrame().childFrames()
+        assert isinstance(table, QTextTable)
+        assert [
+            table.cellAt(1, col).firstCursorPosition().block().text() for col in (1, 2)
+        ] == ["17", "18"]
+        assert "Earlier Recipe" not in page.details.toPlainText()
+        page.set_language("zh")
+        assert text("display_name", "zh") in page.details.toPlainText()
+
+        pending: list[Future[RevisionDetail]] = []
+        read = owner.audit.revision_detail
+
+        def delayed(op: AuditOperation, revision: int) -> Future[RevisionDetail]:
+            if op.id != prior.id:
+                return read(op, revision)
+            future: Future[RevisionDetail] = Future()
+            pending.append(future)
+            return future
+
+        monkeypatch.setattr(owner.audit, "revision_detail", delayed)
+        page.table.selectRow(1)
+        assert (
+            len(pending) == 1 and "Historical <A&B>" not in page.details.toPlainText()
+        )
+        page.table.selectRow(0)
+        pending[0].set_result(RevisionDetail(recipe_name="Wrong selection"))
+        until(lambda: "Historical <A&B>" in page.details.toPlainText())
+        assert "Wrong selection" not in page.details.toPlainText()
+        page.table.selectRow(1)
+        assert len(pending) == 2
+        owner.logout()
+        pending[1].set_result(RevisionDetail(recipe_name="Revoked session"))
+        until(lambda: not page.rows)
+        assert page.details.isHidden() and not page.details.toPlainText()
+        assert not page.details.toolTip() and not page.details.accessibleDescription()
+    finally:
+        page.dispose()
+        page.close()
+        startup.application.close().result(WAIT)
+        assert startup.application.join(WAIT)
+
+
+def test_bulk_details_deliver_all_rows_and_fall_back_on_hash_failure(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    startup = authenticated_startup(saved_data(tmp_path))
+    owner = startup.application.identity
+    assert owner
+    page = AuditPage(owner)
+    op = AuditOperation(
+        "actor",
+        "Engineer",
+        "recipe.save",
+        "local",
+        before="product_code = old\n…",
+        after="product_code = new\n…",
+    )
+    last_label = "last <label> " + "x" * 110
+    names = [f"Label {i:03d}" for i in range(120)] + [last_label]
+
+    def content(area: int) -> bytes:
+        return json.dumps(
+            {
+                "display_name": "Bulk",
+                "defaults": {"vimo": {"minimum_areas": dict.fromkeys(names, area)}},
+            }
+        ).encode()
+
+    try:
+        owner.audit.intent(
+            op,
+            RevisionEvidence(
+                "recipe",
+                "local",
+                content(2),
+                ObservedConfiguration("valid", content(1)),
+            ),
+        ).result(WAIT)
+        owner.audit.complete(op, "success").result(WAIT)
+        page.set_language("en")
+        page.show()
+        page.refresh()
+        until(lambda: last_label in page.details.toPlainText())
+        (table,) = page.details.document().rootFrame().childFrames()
+        assert isinstance(table, QTextTable) and table.rows() == 122
+        assert table.cellAt(121, 1).firstCursorPosition().block().text() == "1"
+        assert table.cellAt(121, 2).firstCursorPosition().block().text() == "2"
+        assert (
+            not page.details.toolTip()
+            and "incomplete" not in page.details.toPlainText()
+        )
+        page.set_language("zh")
+        assert text("audit_after", "zh") in page.details.toPlainText()
+        page.table.selectRow(1)
+        qapp.processEvents()
+        assert last_label not in page.details.toPlainText()
+        with closing(sqlite3.connect(startup.data.audit)) as db, db:
+            db.execute("DROP TRIGGER revision_immutable_update")
+            db.execute(
+                "UPDATE configuration_revisions SET before_sha256=? WHERE id=?",
+                ("a" * 64, op.id),
+            )
+        page.table.selectRow(0)
+        until(
+            lambda: (
+                text("audit_config_detail_unavailable", "zh")
+                in page.details.toPlainText()
+            )
+        )
+        assert (
+            last_label not in page.details.toPlainText()
+            and "old" in page.details.toPlainText()
+        )
+        assert text("audit_config_summary_short", "zh") in page.details.toPlainText()
+        page.table.selectRow(1)
+        with closing(sqlite3.connect(startup.data.audit)) as db, db:
+            db.execute(
+                "UPDATE configuration_revisions SET before_sha256=? WHERE id=?",
+                (sha256(content(1)).hexdigest(), op.id),
+            )
+        page.table.selectRow(0)
+        until(lambda: last_label in page.details.toPlainText())
+        page.set_language("en")
+        assert last_label not in page.details.toPlainText()
+        owner.logout()
+        until(lambda: page.details.isHidden())
+        assert page.details.isHidden() and not page.details.toPlainText()
+    finally:
+        page.dispose()
+        page.close()
+        startup.application.close().result(WAIT)
+        assert startup.application.join(WAIT)
 
 
 def test_historical_account_popup_search_disabled_accounts_and_late_delivery(
@@ -654,7 +839,15 @@ def test_audit_details_preserve_recorded_values_and_plain_fallback(
                 incomplete = text("audit_config_summary_incomplete", language).format(
                     fields=16, value=96, side=2048
                 )
-                assert details.lstrip().startswith(incomplete)
+                assert details.lstrip().startswith(
+                    text("audit_config_summary_short", language)
+                )
+                assert incomplete not in details
+                assert (
+                    page.details.toolTip()
+                    == page.details.accessibleDescription()
+                    == incomplete
+                )
                 assert page.details.horizontalScrollBar().maximum() == 0
                 for locale in ("zh-TW", "de", "hi", "ti"):
                     page.set_language(locale)
@@ -668,6 +861,10 @@ def test_audit_details_preserve_recorded_values_and_plain_fallback(
                         "stale", locale, tooltip=True
                     )
                     details = page.details.toPlainText()
+                    assert text("audit_config_summary_short", locale) in details
+                    assert page.details.toolTip() == text(
+                        "audit_config_summary_incomplete", locale
+                    ).format(fields=16, value=96, side=2048)
                     assert text("audit_recorded_before", locale) in details
                     assert text("audit_recorded_requested", locale) in details
                     assert (

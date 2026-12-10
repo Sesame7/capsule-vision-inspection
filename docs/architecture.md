@@ -237,12 +237,20 @@ outcome. A possible send with no validated response is uncertain. An intent
 without a completion is unresolved. Preserve both distinctions.
 
 For changed Recipe JSON, MachineLayout, CameraSources and the complete
-Communication file, the intent transaction stores the exact publication bytes
-and SHA-256. A confirmed revision establishes publication. If confirmation fails
-after the file is published, retain the file and pending evidence and report
-incomplete confirmation. Unavailable precommit evidence blocks the mutation.
-External edits and reads receive no author attribution. Revisions and Audit
-records have no automatic expiry.
+Communication file, the intent transaction stores the proposed bytes and SHA-256
+alongside the source observed for that Save. It retains the source bytes and
+SHA-256 when readable, including an invalid file supplied for repair. First
+publication and an unavailable prior configuration have distinct states. An
+unchanged definition creates no revision. If intent fails, publication stops.
+If confirmation fails after publication, retain the file and unresolved intent.
+External edits and reads receive no author attribution.
+
+Records verifies the stored hashes and compares the selected operation's
+configuration fields, using recorded Recipe, camera, channel and parameter
+identities. Success shows After. Other outcomes show Requested. A missing or
+unreadable source is identified beside the available values. Older operations
+retain their recorded summaries. Audit PDFs use those same bounded summary
+fields for all operations. Revisions and Audit records have no automatic expiry.
 
 Authentication, actual Start/Stop, Batch selection, statistics clearing and Recipe
 selection submit bounded best-effort observations. Audit loss stays visible.

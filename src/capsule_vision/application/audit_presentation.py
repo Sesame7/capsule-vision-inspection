@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from capsule_vision.communication.fins import FinsMemoryArea
 from capsule_vision.localization.audit_wording import audit_text, has_approved_wording
 from capsule_vision.localization.catalog import AUDIT_ACTIONS, text
 from capsule_vision.localization.languages import Language
@@ -13,9 +14,12 @@ from .audit import (
     AUDIT_CHANGE_LIMIT,
     CONFIGURATION_SUMMARY_FIELDS,
     CONFIGURATION_SUMMARY_VALUE_LENGTH,
+    NO_REVISION_DETAIL,
     AuditOperation,
     AuditRecord,
+    RevisionDetail,
 )
+from .configuration_changes import CompleteChanges
 from .identity_models import Role
 
 ACTION_CAPTIONS = {
@@ -158,6 +162,7 @@ class ConfigurationDetails:
     tables: tuple[AuditDetailTable, ...] = ()
     text: tuple[tuple[str, str], ...] = ()
     notices: tuple[str, ...] = ()
+    limits: str = ""
 
 
 def incomplete_changes(op: AuditOperation) -> bool:
@@ -236,9 +241,12 @@ def change_comparison(
     )
 
 
-def configuration_field_caption(action: str, path: str, language: Language) -> str:
+def configuration_field_caption(
+    action: str, path: str, language: Language, *, local: bool = False
+) -> str:
+    fields = _LOCAL_CONFIGURATION_LABELS if local else _CONFIGURATION_LABELS
     leaf = path.rsplit(".", 1)[-1].partition("[")[0]
-    if leaf != "mode" and leaf not in _CONFIGURATION_LABELS:
+    if leaf != "mode" and leaf not in fields:
         return ""
     labels: list[str] = []
     for part in path.split("."):
@@ -255,7 +263,7 @@ def configuration_field_caption(action: str, path: str, language: Language) -> s
         elif field in _CONFIGURATION_WRAPPERS and not indexed:
             continue
         else:
-            key = _CONFIGURATION_LABELS.get(field)
+            key = fields.get(field)
             if key is None:
                 return ""  # The engineering view can keep the exact path.
             caption = audit_text(key, language)
@@ -269,6 +277,177 @@ class _ConfigurationSide:
     lines: tuple[str, ...]
     tail: str
     incomplete: bool
+
+
+_LOCAL_CONFIGURATION_LABELS = {
+    **_CONFIGURATION_LABELS,
+    "source": "comm_source",
+    "destination": "comm_destination",
+    "network": "comm_network",
+    "node": "comm_node",
+    "unit": "comm_unit",
+}
+_LOCAL_FIELD_KEYS = {
+    "capsule.size.target_length": "target_length",
+    "capsule.size.length_tolerance": "length_tolerance",
+    "capsule.color.target_hue": "target_color",
+    "capsule.color.hue_tolerance": "color_tolerance",
+    "defaults.vimo.minimum_areas": "recipe_min_mask_area",
+    "model_id": "model",
+    "process_parameters": "process_parameters",
+    "reporting.settings.base_address": "plc_base_address",
+    "status.running_address": "status_running",
+    "status.heartbeat_address": "status_heartbeat",
+    "status.fault_address": "status_fault",
+    "status.word_address": "status_alarm_address",
+}
+_SOURCE_FIELD = re.compile(r"(cameras\[([0-5])\])\.(camera_id|folder|basler_serial)")
+_LAYOUT_FIELD = re.compile(
+    r"(layout\.cameras\[([0-5])\])\.slots\[([0-5])\]\.(?:rect\.(x|y|width|height)|(slot|channel_id))"
+)
+
+
+def _recorded_identity(
+    key: str, verified: str, before: _ConfigurationSide, after: _ConfigurationSide
+) -> str:
+    """A shared row caption must agree with the identities recorded on both sides."""
+    identities = {verified} if verified else set[str]()
+    for side in (before, after):
+        if side.fields is None:
+            return ""
+        identity = side.fields.get(key)
+        if identity is not None and identity != "—":
+            identities.add(identity)
+    return identities.pop() if len(identities) == 1 else ""
+
+
+def _business_caption(action: str, field: str, language: Language) -> str:
+    if key := _LOCAL_FIELD_KEYS.get(field):
+        return text(key, language)
+    if action == "communication.save" and field in (
+        "diagnostic.unit_id",
+        "reporting.settings.endpoint.unit_id",
+    ):
+        group = (
+            "comm_diagnostics" if field == "diagnostic.unit_id" else "short_reporting"
+        )
+        return f"{text(group, language)} · Unit ID"
+    if field == "defaults.vimo.disabled_labels" or re.fullmatch(
+        r"defaults\.vimo\.disabled_labels\[[0-9]+\]", field
+    ):
+        return "ViMo · " + text("customer_audit_excluded", language)
+    return configuration_field_caption(action, field, language, local=True) or field
+
+
+def _local_field_caption(
+    action: str,
+    field: str,
+    language: Language,
+    labels: RevisionDetail,
+    before: _ConfigurationSide,
+    after: _ConfigurationSide,
+) -> str:
+    if action == "vision.sources" and (match := _SOURCE_FIELD.fullmatch(field)):
+        prefix, number, leaf = match.groups()
+        index = int(number)
+        key = prefix + ".camera_id"
+        # Sparse source lists can shift. A clipped side may omit the ID change.
+        if all(
+            not side.incomplete or key in (side.fields or {})
+            for side in (before, after)
+        ):
+            verified = labels.cameras[index] if index < len(labels.cameras) else ""
+            camera = _recorded_identity(key, verified, before, after)
+            if re.fullmatch(r"CAM[1-6]", camera):
+                return f"{camera} · {text(_CONFIGURATION_LABELS[leaf], language)}"
+    if action == "vision.layout" and (match := _LAYOUT_FIELD.fullmatch(field)):
+        prefix, number, position, coordinate, identity_field = match.groups()
+        index, slot = int(number), int(position)
+        verified_camera = labels.cameras[index] if index < len(labels.cameras) else ""
+        verified_channel = (
+            str(labels.channels[index][slot]) if index < len(labels.channels) else ""
+        )
+        camera = _recorded_identity(
+            prefix + ".camera_id", verified_camera, before, after
+        )
+        channel = _recorded_identity(
+            f"{prefix}.slots[{slot}].channel_id", verified_channel, before, after
+        )
+        if (
+            camera == f"CAM{index + 1}"
+            and channel == str(index * 6 + slot + 1)
+            and _recorded_identity(
+                f"{prefix}.slots[{slot}].slot", str(slot), before, after
+            )
+            == str(slot)
+        ):
+            caption = text(
+                _CONFIGURATION_LABELS[coordinate or identity_field], language
+            )
+            return f"{camera} · CH{int(channel):02d} · {caption}"
+    return _business_caption(action, field, language)
+
+
+def _local_value(action: str, field: str, value: str | None, language: Language) -> str:
+    if value is None:
+        return "—"
+    if (
+        action == "communication.save"
+        and field == "status.running_address"
+        and re.fullmatch(r"[0-9]{1,3}", value)
+        and int(value) < FinsMemoryArea.W.word_count
+    ):
+        return f"W{value}.1"
+    return value or text("audit_empty_value", language)
+
+
+def _complete_details(
+    record: AuditRecord, language: Language, changes: CompleteChanges
+) -> ConfigurationDetails:
+    action = record.operation.action
+    notices: list[str] = []
+    if changes.recipe_name and not any(
+        row.field == "display_name" for row in changes.rows
+    ):
+        heading = text("display_name", language)
+        if record.outcome != "success":
+            heading += " · " + text("audit_requested", language)
+        notices.append(f"{heading} · {changes.recipe_name}")
+    rows: list[AuditChange] = []
+    for row in changes.rows:
+        caption = _business_caption(action, row.field, language)
+        if row.field in ("process_parameters", "defaults.vimo.minimum_areas"):
+            caption += " · " + row.identity
+        elif row.identity and row.field != "defaults.vimo.disabled_labels":
+            caption = f"{row.identity} · {caption}"
+        rows.append(
+            (
+                caption,
+                _local_value(action, row.field, row.before, language),
+                _local_value(action, row.field, row.after, language),
+            )
+        )
+    if changes.before_state == "valid":
+        tables = (
+            (change_comparison(tuple(rows), record.outcome, language),) if rows else ()
+        )
+        return ConfigurationDetails(tables, notices=tuple(notices))
+    note = (
+        "audit_config_missing_file"
+        if changes.before_state == "missing"
+        else "audit_config_unreadable"
+    )
+    notices.append(f"{text('audit_before', language)} · {text(note, language)}")
+    heading = (
+        "audit_recorded_after"
+        if record.outcome == "success"
+        else "audit_recorded_requested"
+    )
+    recorded = RecordedFields(
+        (text("audit_field", language), text(heading, language)),
+        tuple((caption, new) for caption, _, new in rows),
+    )
+    return ConfigurationDetails((recorded,), notices=tuple(notices))
 
 
 def _summary_value_at_limit(value: str) -> bool:
@@ -327,8 +506,11 @@ def configuration_details(
     record: AuditRecord,
     language: Language,
     *,
+    labels: RevisionDetail = NO_REVISION_DETAIL,
     disclose: Callable[[str, str], RecordedField | None] | None = None,
 ) -> ConfigurationDetails:
+    if disclose is None and labels.comparison is not None:
+        return _complete_details(record, language, labels.comparison)
     op = record.operation
     prior_note = ""
     next_note = ""
@@ -343,8 +525,20 @@ def configuration_details(
     after = _configuration_side("" if next_note else op.after)
     incomplete = before.incomplete or after.incomplete
     unaligned = before.fields is None or after.fields is None
-    if op.before == op.after and not incomplete and not unaligned:
-        return ConfigurationDetails()
+    notices: list[str] = []
+    name = (
+        readable_value(labels.recipe_name)
+        if disclose is None and op.action == "recipe.save"
+        else ""
+    )
+    identical = op.before == op.after and not incomplete and not unaligned
+    if name and (identical or (after.fields or {}).get("display_name") != name):
+        heading = text("display_name", language)
+        if record.outcome != "success":
+            heading += " · " + text("audit_requested", language)
+        notices.append(f"{heading} · {name}")
+    if identical:
+        return ConfigurationDetails(notices=tuple(notices))
 
     def project(field: str, value: str) -> RecordedField | None:
         if disclose is not None:
@@ -352,8 +546,10 @@ def configuration_details(
             return None if _summary_value_at_limit(value) else disclose(field, value)
         if not readable_value(f"{field} = {value}"):
             return None
-        caption = configuration_field_caption(op.action, field, language) or field
-        return caption, value or text("audit_empty_value", language)
+        caption = _local_field_caption(
+            op.action, field, language, labels, before, after
+        )
+        return caption, _local_value(op.action, field, value, language)
 
     old, old_text, old_omitted = _project_configuration_side(
         before, project, customer=disclose is not None
@@ -403,20 +599,23 @@ def configuration_details(
             text(next_note, language) if next_note else new_text,
         ),
     )
-    notices: list[str] = []
+    limits = ""
     if incomplete:
+        limits = text("audit_config_summary_incomplete", language).format(
+            fields=CONFIGURATION_SUMMARY_FIELDS,
+            value=CONFIGURATION_SUMMARY_VALUE_LENGTH,
+            side=AUDIT_CHANGE_LIMIT,
+        )
         notices.append(
-            text("audit_config_summary_incomplete", language).format(
-                fields=CONFIGURATION_SUMMARY_FIELDS,
-                value=CONFIGURATION_SUMMARY_VALUE_LENGTH,
-                side=AUDIT_CHANGE_LIMIT,
-            ),
+            limits
+            if disclose is not None
+            else text("audit_config_summary_short", language)
         )
     if unaligned:
         notices.append(text("audit_config_unaligned", language))
     if disclose is not None and (old_omitted or new_omitted):
         notices.append(audit_text("audit_approved_values", language))
-    return ConfigurationDetails(tuple(tables), details, tuple(notices))
+    return ConfigurationDetails(tuple(tables), details, tuple(notices), limits)
 
 
 def scalar_change_caption(action: str, field: str, language: Language) -> str:
@@ -524,6 +723,8 @@ def failure_caption(
     record: AuditRecord, language: Language, *, customer: bool = False
 ) -> str:
     """Translate recorded classifications with a positive customer disclosure rule."""
+    if not customer and record.detail == "ConfigurationSourceChanged":
+        return text("audit_config_source_changed", language)
     if unsuccessful_login(record):
         return login_failure_reason(record, language)
     detail = record.detail.strip()

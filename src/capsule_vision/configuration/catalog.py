@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from secrets import token_bytes
 
-from ._io import ConfigurationPublication
+from ._io import ConfigurationPublication, ObservedConfiguration
 from .errors import ConfigurationError, ConfigurationIOError
 from .models import ModelDefinition, ModelRegistry, RecipeDefinition, persistent_id
 from .persistence import (
@@ -185,6 +185,16 @@ class RecipeCatalog:
             raise RecipeIdentityCollision(
                 "Recipe ID/target already exists; choose a new ID"
             )
+        observed = ObservedConfiguration.read(path)
+        if original is None:
+            if observed.state != "missing":
+                raise RecipeIdentityCollision("Recipe target appeared during creation")
+        elif (
+            observed.content is None
+            or load_recipe(path, content=observed.content, process_catalog=parameters)
+            != original.recipe
+        ):
+            raise ConfigurationError("Recipe changed externally; reload before Save")
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -195,6 +205,7 @@ class RecipeCatalog:
             publication = recipe_publication(
                 path, recipe, exclusive=original is None, process_catalog=parameters
             )
+            publication = replace(publication, observed=observed)
             if publish is None:
                 publication.publish()
             else:

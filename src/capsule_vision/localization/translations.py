@@ -4,6 +4,7 @@ from .languages import Language
 
 EXTRA_STRINGS: dict[Language, dict[str, str]] = {
     "ja": {
+        "audit_config_summary_short": "変更の概要には一部の項目が表示されていない可能性があります。",
         "web_retry": "再試行",
         "nav_connections": "接続",
         "recipe_min_area": "最小面積 · px²",
@@ -750,6 +751,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "エンジニア権限が必要です",
     },
     "ko": {
+        "audit_config_summary_short": "변경 요약에 일부 내용이 누락될 수 있습니다.",
         "web_retry": "다시 시도",
         "nav_connections": "연결",
         "recipe_min_area": "최소 면적 · px²",
@@ -1496,6 +1498,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "엔지니어 권한 필요",
     },
     "es": {
+        "audit_config_summary_short": "El resumen de cambios puede estar incompleto.",
         "web_retry": "Reintentar",
         "nav_connections": "Conexiones",
         "recipe_min_area": "Área mín. · px²",
@@ -2242,6 +2245,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Se requiere el rol Ingeniero",
     },
     "pt-BR": {
+        "audit_config_summary_short": "O resumo das alterações pode estar incompleto.",
         "web_retry": "Tentar novamente",
         "nav_connections": "Conexões",
         "recipe_min_area": "Área mín. · px²",
@@ -2988,6 +2992,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Requer o papel Engenheiro",
     },
     "it": {
+        "audit_config_summary_short": "Il riepilogo delle modifiche potrebbe essere incompleto.",
         "web_retry": "Riprova",
         "nav_connections": "Connessioni",
         "recipe_min_area": "Area min. · px²",
@@ -3734,6 +3739,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Richiede il ruolo Ingegnere",
     },
     "id": {
+        "audit_config_summary_short": "Ringkasan perubahan mungkin tidak lengkap.",
         "web_retry": "Coba lagi",
         "nav_connections": "Koneksi",
         "recipe_min_area": "Luas min. · px²",
@@ -4480,6 +4486,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Perlu peran Insinyur",
     },
     "fr": {
+        "audit_config_summary_short": "Le résumé des modifications peut être incomplet.",
         "web_retry": "Réessayer",
         "nav_connections": "Connexions",
         "recipe_min_area": "Aire min. · px²",
@@ -5226,6 +5233,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Rôle Ingénieur requis",
     },
     "de": {
+        "audit_config_summary_short": "Die Änderungsübersicht kann unvollständig sein.",
         "web_retry": "Erneut versuchen",
         "nav_connections": "Verbindungen",
         "recipe_min_area": "Mindestfläche · px²",
@@ -5972,6 +5980,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Rolle Ingenieur erforderlich",
     },
     "ru": {
+        "audit_config_summary_short": "Сводка изменений может быть неполной.",
         "web_retry": "Повторить",
         "nav_connections": "Подключения",
         "recipe_min_area": "Мин. площадь · px²",
@@ -6718,6 +6727,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Требуется роль «Инженер»",
     },
     "tr": {
+        "audit_config_summary_short": "Değişiklik özeti eksik olabilir.",
         "web_retry": "Yeniden dene",
         "nav_connections": "Bağlantılar",
         "recipe_min_area": "En küçük alan · px²",
@@ -7464,6 +7474,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Mühendis yetkisi gerekli",
     },
     "zh-TW": {
+        "audit_config_summary_short": "變更摘要可能不完整。",
         "web_retry": "重試",
         "nav_connections": "連線",
         "recipe_min_area": "最小面積 · px²",
@@ -8213,6 +8224,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "需要工程師權限",
     },
     "nl": {
+        "audit_config_summary_short": "Het wijzigingsoverzicht is mogelijk onvolledig.",
         "web_retry": "Opnieuw proberen",
         "nav_connections": "Verbindingen",
         "recipe_min_area": "Min. oppervlak · px²",
@@ -8966,6 +8978,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Engineerrechten vereist",
     },
     "pl": {
+        "audit_config_summary_short": "Podsumowanie zmian może być niepełne.",
         "web_retry": "Ponów próbę",
         "nav_connections": "Połączenia",
         "recipe_min_area": "Min. pole · px²",
@@ -9719,6 +9732,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Wymagana rola Inżynier",
     },
     "uk": {
+        "audit_config_summary_short": "Зведення змін може бути неповним.",
         "web_retry": "Повторити",
         "nav_connections": "З’єднання",
         "recipe_min_area": "Мін. площа · px²",
@@ -10472,6 +10486,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Вибрати збережений рецепт",
     },
     "ro": {
+        "audit_config_summary_short": "Rezumatul modificărilor poate fi incomplet.",
         "web_retry": "Reîncearcă",
         "nav_connections": "Conexiuni",
         "recipe_min_area": "Arie min. · px²",
@@ -11225,6 +11240,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Selectare rețetă salvată",
     },
     "cs": {
+        "audit_config_summary_short": "Přehled změn může být neúplný.",
         "web_retry": "Zkusit znovu",
         "nav_connections": "Připojení",
         "recipe_min_area": "Min. plocha · px²",
@@ -11978,6 +11994,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Vybrat uloženou recepturu",
     },
     "hu": {
+        "audit_config_summary_short": "A változások összefoglalója hiányos lehet.",
         "web_retry": "Újrapróbálás",
         "nav_connections": "Kapcsolatok",
         "recipe_min_area": "Min. terület · px²",
@@ -12731,6 +12748,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Mentett recept kiválasztása",
     },
     "sv": {
+        "audit_config_summary_short": "Ändringsöversikten kan vara ofullständig.",
         "web_retry": "Försök igen",
         "nav_connections": "Anslutningar",
         "recipe_min_area": "Minsta area · px²",
@@ -13484,6 +13502,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Välj sparat recept",
     },
     "da": {
+        "audit_config_summary_short": "Ændringsoversigten kan være ufuldstændig.",
         "web_retry": "Prøv igen",
         "nav_connections": "Forbindelser",
         "recipe_min_area": "Min. areal · px²",
@@ -14237,6 +14256,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Vælg gemt recept",
     },
     "fi": {
+        "audit_config_summary_short": "Muutosten yhteenveto voi olla puutteellinen.",
         "web_retry": "Yritä uudelleen",
         "nav_connections": "Yhteydet",
         "recipe_min_area": "Vähimmäisala · px²",
@@ -14990,6 +15010,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Valitse tallennettu resepti",
     },
     "nb": {
+        "audit_config_summary_short": "Endringsoversikten kan være ufullstendig.",
         "web_retry": "Prøv igjen",
         "nav_connections": "Tilkoblinger",
         "recipe_min_area": "Min. areal · px²",
@@ -15743,6 +15764,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Velg lagret oppskrift",
     },
     "sk": {
+        "audit_config_summary_short": "Prehľad zmien môže byť neúplný.",
         "web_retry": "Skúsiť znova",
         "nav_connections": "Pripojenia",
         "recipe_min_area": "Min. plocha · px²",
@@ -16496,6 +16518,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Vybrať uloženú receptúru",
     },
     "bg": {
+        "audit_config_summary_short": "Обобщението на промените може да е непълно.",
         "web_retry": "Нов опит",
         "nav_connections": "Връзки",
         "recipe_min_area": "Мин. площ · px²",
@@ -17249,6 +17272,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Избор на запазена рецепта",
     },
     "hr": {
+        "audit_config_summary_short": "Sažetak promjena može biti nepotpun.",
         "web_retry": "Pokušaj ponovno",
         "nav_connections": "Veze",
         "recipe_min_area": "Min. površina · px²",
@@ -18002,6 +18026,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Odaberi spremljen recept",
     },
     "sr-Latn": {
+        "audit_config_summary_short": "Sažetak izmena može biti nepotpun.",
         "web_retry": "Pokušaj ponovo",
         "nav_connections": "Veze",
         "recipe_min_area": "Min. površina · px²",
@@ -18755,6 +18780,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Izaberi sačuvan recept",
     },
     "el": {
+        "audit_config_summary_short": "Η σύνοψη αλλαγών ενδέχεται να είναι ελλιπής.",
         "web_retry": "Δοκιμή ξανά",
         "nav_connections": "Συνδέσεις",
         "recipe_min_area": "Ελάχ. εμβαδόν · px²",
@@ -19508,6 +19534,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Επιλογή αποθηκευμένης συνταγής",
     },
     "pt-PT": {
+        "audit_config_summary_short": "O resumo das alterações pode estar incompleto.",
         "web_retry": "Tentar novamente",
         "nav_connections": "Ligações",
         "recipe_min_area": "Área mín. · px²",
@@ -20261,6 +20288,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Selecionar receita guardada",
     },
     "vi": {
+        "audit_config_summary_short": "Bản tóm tắt thay đổi có thể chưa đầy đủ.",
         "web_retry": "Thử lại",
         "nav_connections": "Kết nối",
         "recipe_min_area": "Diện tích tối thiểu · px²",
@@ -21014,6 +21042,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "Cần quyền Kỹ sư",
     },
     "ms": {
+        "audit_config_summary_short": "Ringkasan perubahan mungkin tidak lengkap.",
         "web_retry": "Cuba lagi",
         "nav_connections": "Sambungan",
         "recipe_min_area": "Luas minimum · px²",
@@ -21767,6 +21796,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Pilih resipi tersimpan",
     },
     "fil": {
+        "audit_config_summary_short": "Maaaring hindi kumpleto ang buod ng mga pagbabago.",
         "web_retry": "Subukan muli",
         "nav_connections": "Koneksyon",
         "recipe_min_area": "Pinakamaliit na lawak · px²",
@@ -22520,6 +22550,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Pumili ng naka-save na resipe",
     },
     "sw": {
+        "audit_config_summary_short": "Muhtasari wa mabadiliko unaweza kuwa haujakamilika.",
         "web_retry": "Jaribu tena",
         "nav_connections": "Miunganisho",
         "recipe_min_area": "Eneo la chini · px²",
@@ -23273,6 +23304,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Chagua fomula iliyohifadhiwa",
     },
     "th": {
+        "audit_config_summary_short": "สรุปการเปลี่ยนแปลงอาจไม่ครบถ้วน",
         "web_retry": "ลองอีกครั้ง",
         "nav_connections": "การเชื่อมต่อ",
         "recipe_min_area": "พื้นที่ขั้นต่ำ · px²",
@@ -24026,6 +24058,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "ต้องมีสิทธิ์วิศวกร",
     },
     "hi": {
+        "audit_config_summary_short": "बदलावों का सारांश अधूरा हो सकता है।",
         "web_retry": "फिर प्रयास करें",
         "nav_connections": "कनेक्शन",
         "recipe_min_area": "न्यूनतम क्षेत्रफल · px²",
@@ -24779,6 +24812,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "permission_engineer": "अभियंता की अनुमति ज़रूरी है",
     },
     "bn": {
+        "audit_config_summary_short": "পরিবর্তনের সারাংশ অসম্পূর্ণ হতে পারে।",
         "web_retry": "আবার চেষ্টা করুন",
         "nav_connections": "সংযোগ",
         "recipe_min_area": "ন্যূনতম ক্ষেত্রফল · px²",
@@ -25532,6 +25566,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "সংরক্ষিত রেসিপি বাছুন",
     },
     "ta": {
+        "audit_config_summary_short": "மாற்றங்களின் சுருக்கம் முழுமையற்றதாக இருக்கலாம்.",
         "web_retry": "மீண்டும் முயல்க",
         "nav_connections": "இணைப்புகள்",
         "recipe_min_area": "குறைந்தபட்சப் பரப்பளவு · px²",
@@ -26285,6 +26320,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "சேமித்த செய்முறையைத் தேர்வு செய்",
     },
     "te": {
+        "audit_config_summary_short": "మార్పుల సారాంశం అసంపూర్ణంగా ఉండవచ్చు.",
         "web_retry": "మళ్లీ ప్రయత్నించండి",
         "nav_connections": "కనెక్షన్లు",
         "recipe_min_area": "కనిష్ఠ వైశాల్యం · px²",
@@ -27038,6 +27074,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "సేవ్ చేసిన రెసిపీ ఎంచుకో",
     },
     "mr": {
+        "audit_config_summary_short": "बदलांचा सारांश अपूर्ण असू शकतो.",
         "web_retry": "पुन्हा प्रयत्न करा",
         "nav_connections": "जोडण्या",
         "recipe_min_area": "किमान क्षेत्रफळ · px²",
@@ -27791,6 +27828,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "जतन केलेली रेसिपी निवडा",
     },
     "ne": {
+        "audit_config_summary_short": "परिवर्तनहरूको सारांश अपूर्ण हुन सक्छ।",
         "web_retry": "फेरि प्रयास गर्नुहोस्",
         "nav_connections": "जडानहरू",
         "recipe_min_area": "न्यूनतम क्षेत्रफल · px²",
@@ -28544,6 +28582,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "सुरक्षित रेसिपी छान्नुहोस्",
     },
     "si": {
+        "audit_config_summary_short": "වෙනස්කම්වල සාරාංශය අසම්පූර්ණ විය හැක.",
         "web_retry": "නැවත උත්සාහ කරන්න",
         "nav_connections": "සම්බන්ධතා",
         "recipe_min_area": "අවම වර්ගඵලය · px²",
@@ -29278,6 +29317,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "සුරැකි වට්ටෝරුව තෝරන්න",
     },
     "am": {
+        "audit_config_summary_short": "የለውጦቹ ማጠቃለያ ያልተሟላ ሊሆን ይችላል።",
         "web_retry": "እንደገና ሞክር",
         "nav_connections": "ግንኙነቶች",
         "recipe_min_area": "ዝቅተኛ ስፋት · px²",
@@ -30020,6 +30060,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "የተቀመጠ አዘገጃጀት ምረጥ",
     },
     "km": {
+        "audit_config_summary_short": "សេចក្ដីសង្ខេបនៃការផ្លាស់ប្ដូរអាចមិនពេញលេញ។",
         "web_retry": "ព្យាយាមម្តងទៀត",
         "nav_connections": "ការតភ្ជាប់",
         "recipe_min_area": "ផ្ទៃក្រឡាអប្បបរមា · px²",
@@ -30762,6 +30803,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "ជ្រើសរូបមន្តដែលបានរក្សាទុក",
     },
     "lt": {
+        "audit_config_summary_short": "Pakeitimų suvestinė gali būti neišsami.",
         "web_retry": "Bandyti dar kartą",
         "nav_connections": "Ryšiai",
         "recipe_min_area": "Min. plotas · px²",
@@ -31515,6 +31557,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Pasirinkti įrašytą receptą",
     },
     "lv": {
+        "audit_config_summary_short": "Izmaiņu kopsavilkums var būt nepilnīgs.",
         "web_retry": "Mēģināt vēlreiz",
         "nav_connections": "Savienojumi",
         "recipe_min_area": "Min. laukums · px²",
@@ -32268,6 +32311,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Atlasīt saglabātu recepti",
     },
     "et": {
+        "audit_config_summary_short": "Muudatuste kokkuvõte võib olla puudulik.",
         "web_retry": "Proovi uuesti",
         "nav_connections": "Ühendused",
         "recipe_min_area": "Vähim pindala · px²",
@@ -33021,6 +33065,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Vali salvestatud retsept",
     },
     "sl": {
+        "audit_config_summary_short": "Povzetek sprememb je morda nepopoln.",
         "web_retry": "Poskusi znova",
         "nav_connections": "Povezave",
         "recipe_min_area": "Najm. površina · px²",
@@ -33774,6 +33819,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Izberi shranjen recept",
     },
     "sq": {
+        "audit_config_summary_short": "Përmbledhja e ndryshimeve mund të jetë e paplotë.",
         "web_retry": "Provo përsëri",
         "nav_connections": "Lidhjet",
         "recipe_min_area": "Sipërfaqja min. · px²",
@@ -34527,6 +34573,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Zgjidh recetën e ruajtur",
     },
     "ca": {
+        "audit_config_summary_short": "El resum dels canvis pot ser incomplet.",
         "web_retry": "Torna-ho a provar",
         "nav_connections": "Connexions",
         "recipe_min_area": "Àrea mín. · px²",
@@ -35280,6 +35327,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Selecciona una recepta desada",
     },
     "af": {
+        "audit_config_summary_short": "Die opsomming van veranderinge kan onvolledig wees.",
         "web_retry": "Probeer weer",
         "nav_connections": "Verbindings",
         "recipe_min_area": "Min. oppervlakte · px²",
@@ -36033,6 +36081,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Kies gestoorde resep",
     },
     "zu": {
+        "audit_config_summary_short": "Isifinyezo sezinguquko singase singapheleli.",
         "web_retry": "Zama futhi",
         "nav_connections": "Ukuxhumeka",
         "recipe_min_area": "Indawo encane kakhulu · px²",
@@ -36775,6 +36824,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Khetha iresiphi elondoloziwe",
     },
     "ha": {
+        "audit_config_summary_short": "Takaitaccen bayanin sauye-sauye na iya zama marar cikawa.",
         "web_retry": "Sake gwadawa",
         "nav_connections": "Haɗe-haɗe",
         "recipe_min_area": "Mafi ƙarancin fili · px²",
@@ -37517,6 +37567,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Zaɓi tsarin dubawa da aka ajiye",
     },
     "kk": {
+        "audit_config_summary_short": "Өзгерістердің қысқаша мазмұны толық болмауы мүмкін.",
         "web_retry": "Қайталап көру",
         "nav_connections": "Қосылымдар",
         "recipe_min_area": "Ең кіші аудан · px²",
@@ -38270,6 +38321,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Сақталған рецептті таңдау",
     },
     "uz": {
+        "audit_config_summary_short": "Oʻzgarishlar xulosasi toʻliq boʻlmasligi mumkin.",
         "web_retry": "Qayta urinish",
         "nav_connections": "Ulanishlar",
         "recipe_min_area": "Eng kichik yuza · px²",
@@ -39023,6 +39075,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Saqlangan retseptni tanlash",
     },
     "mn": {
+        "audit_config_summary_short": "Өөрчлөлтийн хураангуй бүрэн бус байж болно.",
         "web_retry": "Дахин оролдох",
         "nav_connections": "Холболтууд",
         "recipe_min_area": "Хамгийн бага талбай · px²",
@@ -39776,6 +39829,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Хадгалсан жор сонгох",
     },
     "so": {
+        "audit_config_summary_short": "Soo koobidda isbeddellada waxaa laga yaabaa inay dhiman tahay.",
         "web_retry": "Isku day mar kale",
         "nav_connections": "Xiriirrada",
         "recipe_min_area": "Bedka ugu yar · px²",
@@ -40529,6 +40583,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Dooro habraac kaydsan",
     },
     "tk": {
+        "audit_config_summary_short": "Üýtgeşmeleriň gysgaça beýany doly bolman biler.",
         "web_retry": "Gaýtadan synanyş",
         "nav_connections": "Birikmeler",
         "recipe_min_area": "Iň kiçi meýdan · px²",
@@ -41273,6 +41328,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Saklanan resepti saýla",
     },
     "tg": {
+        "audit_config_summary_short": "Хулосаи тағйирот метавонад нопурра бошад.",
         "web_retry": "Такроран кӯшиш кардан",
         "nav_connections": "Пайвастҳо",
         "recipe_min_area": "Масоҳати камтарин · px²",
@@ -42026,6 +42082,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Интихоби дастури захирашуда",
     },
     "az-Latn": {
+        "audit_config_summary_short": "Dəyişikliklərin xülasəsi natamam ola bilər.",
         "web_retry": "Yenidən cəhd et",
         "nav_connections": "Bağlantılar",
         "recipe_min_area": "Minimum sahə · px²",
@@ -42779,6 +42836,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Saxlanmış resepti seç",
     },
     "mg": {
+        "audit_config_summary_short": "Mety tsy ho feno ny famintinana ny fanovana.",
         "web_retry": "Andramo indray",
         "nav_connections": "Fifandraisana",
         "recipe_min_area": "Velarana farany ambany · px²",
@@ -43521,6 +43579,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Fidio ny raikipohy voatahiry",
     },
     "ky": {
+        "audit_config_summary_short": "Өзгөртүүлөрдүн кыскача баяндамасы толук болбой калышы мүмкүн.",
         "web_retry": "Кайра аракет кылуу",
         "nav_connections": "Туташуулар",
         "recipe_min_area": "Эң кичине аянт · px²",
@@ -44274,6 +44333,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Сакталган рецептти тандоо",
     },
     "ka": {
+        "audit_config_summary_short": "ცვლილებების შეჯამება შესაძლოა არასრული იყოს.",
         "web_retry": "ხელახლა ცდა",
         "nav_connections": "კავშირები",
         "recipe_min_area": "მინ. ფართობი · px²",
@@ -45027,6 +45087,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "შენახული რეცეპტის არჩევა",
     },
     "hy": {
+        "audit_config_summary_short": "Փոփոխությունների ամփոփումը կարող է թերի լինել։",
         "web_retry": "Կրկին փորձել",
         "nav_connections": "Կապեր",
         "recipe_min_area": "Նվազ. մակերես · px²",
@@ -45780,6 +45841,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "Ընտրել պահպանված բաղադրատոմսը",
     },
     "ti": {
+        "audit_config_summary_short": "ጽማቝ ለውጥታት ምሉእ ዘይክኸውን ይኽእል።",
         "web_retry": "ዳግማይ ፈትን",
         "nav_connections": "ርክባት",
         "recipe_min_area": "ዝተሓተ ስፍሓት · px²",
@@ -46522,6 +46584,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "select_saved_recipe": "ዝተዓቀበ መምርሒ ምረጽ",
     },
     "lzh": {
+        "audit_config_summary_short": "更易之略，或有闕焉。",
         "process_parameters": "工藝參數",
         "process_title": "工藝",
         "process_set_count": "另定 {count} 項",
@@ -47276,6 +47339,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
     },
     # LRI/PDI in the following display strings keep units, ranges and dimensions in LTR.
     "ar": {
+        "audit_config_summary_short": "قد يكون ملخص التغييرات غير مكتمل.",
         "process_parameters": "معلمات العملية",
         "process_title": "العملية",
         "process_set_count": "قيم مخصّصة: {count}",
@@ -48029,6 +48093,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "channel": "القناة",
     },
     "fa": {
+        "audit_config_summary_short": "خلاصهٔ تغییرات ممکن است ناقص باشد.",
         "process_parameters": "پارامترهای فرایند",
         "process_title": "فرایند",
         "process_set_count": "مقادیر جایگزین: {count}",
@@ -48782,6 +48847,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "channel": "کانال",
     },
     "ur": {
+        "audit_config_summary_short": "تبدیلیوں کا خلاصہ نامکمل ہو سکتا ہے۔",
         "process_parameters": "عملیاتی پیرامیٹر",
         "process_title": "عمل",
         "process_set_count": "مخصوص قدریں: {count}",
@@ -49535,6 +49601,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "channel": "چینل",
     },
     "my": {
+        "audit_config_summary_short": "အပြောင်းအလဲ အနှစ်ချုပ်သည် မပြည့်စုံနိုင်ပါ။",
         "process_parameters": "လုပ်ငန်းစဉ် သတ်မှတ်ချက်များ",
         "process_title": "လုပ်ငန်းစဉ်",
         "process_set_count": "အစားထိုးတန်ဖိုး {count} ခု",
@@ -50288,6 +50355,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "channel": "ချန်နယ်",
     },
     "lo": {
+        "audit_config_summary_short": "ສະຫຼຸບການປ່ຽນແປງອາດບໍ່ຄົບຖ້ວນ.",
         "process_parameters": "ຄ່າກຳນົດຂະບວນການ",
         "process_title": "ຂະບວນການ",
         "process_set_count": "ຄ່າກຳນົດແທນ {count} ຄ່າ",
@@ -51041,6 +51109,7 @@ EXTRA_STRINGS: dict[Language, dict[str, str]] = {
         "channel": "ຊ່ອງ",
     },
     "he": {
+        "audit_config_summary_short": "ייתכן שסיכום השינויים חלקי.",
         "process_parameters": "פרמטרים לתהליך",
         "process_title": "תהליך",
         "process_set_count": "ערכים חלופיים: {count}",

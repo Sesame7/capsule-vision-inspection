@@ -267,7 +267,9 @@ class RecipeEditorSession:
             nonlocal admitted
             admitted = True
             evidence = (
-                RevisionEvidence(artifact, resource, publication.content)
+                RevisionEvidence(
+                    artifact, resource, publication.content, publication.observed
+                )
                 if old != new
                 else None
             )
@@ -280,8 +282,9 @@ class RecipeEditorSession:
             return save(publish)
         except BaseException as exc:
             if not admitted:
+                # Validation rejected the draft before it supplied an observed file.
                 identity.audit.record(
-                    AuditOperation.by(actor, action, resource, before, after),
+                    AuditOperation.by(actor, action, resource, after=after),
                     error_outcome(exc),
                     type(exc).__name__,
                 )

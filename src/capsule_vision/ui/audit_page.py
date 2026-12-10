@@ -7,7 +7,13 @@ from typing import cast
 
 from PySide6.QtCore import Qt, Slot
 
-from capsule_vision.application.audit import AuditQuery, AuditRecord
+from capsule_vision.application.audit import (
+    NO_REVISION_DETAIL,
+    REVISION_ARTIFACTS,
+    AuditQuery,
+    AuditRecord,
+    RevisionDetail,
+)
 from capsule_vision.application.audit_presentation import (
     CONFIGURATION_ACTIONS,
     action_caption,
@@ -64,6 +70,9 @@ class AuditPage(HistoryEventTable):
         self.language: Language = "zh"
         self.rows: tuple[AuditRecord, ...] = ()
         self._token = 0
+        self._detail_key = ""
+        self._revision_detail = NO_REVISION_DETAIL
+        self._detail_unavailable = False
         self._revision: int | None = None
         self._query = AuditQuery()
         self._reading = False
@@ -89,6 +98,8 @@ class AuditPage(HistoryEventTable):
         self._cancel.set()
         self._token += 1
         self._revision = None
+        self._detail_key = ""
+        self._revision_detail = NO_REVISION_DETAIL
         self._reading = False
         self._read_error = ""
         self.rows = ()
@@ -156,10 +167,17 @@ class AuditPage(HistoryEventTable):
         self._cancel = Event()
         self._query = query
         self._token += 1
+        self._detail_key = ""
+        self._revision_detail = NO_REVISION_DETAIL
         if self.identity is None:
             self.clear()
             return
-        self._revision = self.identity.snapshot().revision
+        revision = self.identity.snapshot().revision
+        if revision != self._revision:
+            self.rows = ()
+            self.table.setRowCount(0)
+            self.clear_details()
+        self._revision = revision
         self._reading = True
         self.newer.setEnabled(False)
         self.older.setEnabled(False)
@@ -188,11 +206,17 @@ class AuditPage(HistoryEventTable):
 
     @Slot(str, object, object)
     def _completed(self, token: str, result: object, error: object) -> None:
-        if token != str(self._token) or self.identity is None:
+        if self.identity is None or token not in (str(self._token), self._detail_key):
             return
-        session = self.identity.snapshot()
-        if session.revision != self._revision or session.role < Role.ENGINEER:
+        if not self._can_review():
             self.clear()
+            return
+        if token == self._detail_key:
+            if isinstance(result, RevisionDetail):
+                self._revision_detail = result
+            self._detail_unavailable = error is not None
+            self.refresh_status()
+            self._details()
             return
         page = (
             cast(tuple[AuditRecord, ...], result) if isinstance(result, tuple) else ()
@@ -263,12 +287,42 @@ class AuditPage(HistoryEventTable):
             self.table.setCurrentCell(0, 0)
         self._details()
 
+    def _can_review(self) -> bool:
+        if self.identity is None:
+            return False
+        session = self.identity.snapshot()
+        return session.revision == self._revision and session.role >= Role.ENGINEER
+
+    def _append_detail_rows(self) -> None:
+        if self._can_review():
+            super()._append_detail_rows()
+        else:
+            self.clear()
+
     def _details(self) -> None:
         row = self.table.currentRow()
         if not self.table.selectedItems() or not 0 <= row < len(self.rows):
+            self._detail_key = ""
+            self._revision_detail = NO_REVISION_DETAIL
             self.clear_details()
             return
+        if self.identity is None or self._revision is None or not self._can_review():
+            self.clear()
+            return
         record = self.rows[row]
+        op = record.operation
+        key = f"{self._token}/{op.id}"
+        if self._detail_key != key:
+            self._detail_key = key
+            self._revision_detail = NO_REVISION_DETAIL
+            self._detail_unavailable = False
+            if op.action in REVISION_ARTIFACTS:
+                try:
+                    future = self.identity.audit.revision_detail(op, self._revision)
+                except IdentityError:
+                    self.clear()
+                    return
+                self._delivery.watch(key, future)
         reason = failure_caption(record, self.language)
         if unsuccessful_login(record):
             self.show_details(
@@ -277,14 +331,21 @@ class AuditPage(HistoryEventTable):
                 caption=audit_text,
             )
             return
-        op = record.operation
         if op.action in CONFIGURATION_ACTIONS:
-            config = configuration_details(record, self.language)
+            config = configuration_details(
+                record, self.language, labels=self._revision_detail
+            )
             self.show_details(
                 self.language,
                 (*config.text, ("reasons", reason)),
                 tables=config.tables,
-                notices=config.notices,
+                notices=(
+                    text("audit_config_detail_unavailable", self.language),
+                    *config.notices,
+                )
+                if self._detail_unavailable
+                else config.notices,
+                description=config.limits,
                 caption=audit_text,
             )
             return
@@ -343,6 +404,6 @@ class AuditPage(HistoryEventTable):
         )
 
     def dispose(self) -> None:
-        self._cancel.set()
+        self.clear()
         self.accounts.dispose()
         self._delivery.detach()

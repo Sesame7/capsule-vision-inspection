@@ -104,6 +104,7 @@ from capsule_vision.communication.reporting import (
     ReportingWriteProtectedError,
 )
 from capsule_vision.configuration import ConfigurationError
+from capsule_vision.configuration._io import ObservedConfiguration
 from capsule_vision.configuration.alarm_definitions import (
     AlarmDefinitions,
 )
@@ -163,25 +164,29 @@ def _save_communication_settings(
     revision: int | None,
 ) -> CommunicationPreferences | _SettingsSaveFailure:
     """Keep publication, readback and Audit confirmation as separate facts."""
-    before_content = None
+    observed = ObservedConfiguration.read(path, allow_unreadable=True)
     old = None
-    missing = False
-    try:
-        before_content = path.read_bytes()
-        old = load_communication_preferences(path, content=before_content)
-    except (ConfigurationError, OSError) as exc:
+    if observed.content is not None:
+        try:
+            old = load_communication_preferences(path, content=observed.content)
+        except ConfigurationError:
+            observed = replace(observed, state="unavailable")
+    if old is None:
         # Explicit Save also repairs invalid or missing settings.
-        missing = isinstance(exc, FileNotFoundError)
         changes = (
-            "Missing file" if missing else "Unreadable configuration",
+            "Missing file"
+            if observed.state == "missing"
+            else "Unreadable configuration",
             differences(previous, value)[1] or "Saved defaults",
         )
     else:
         changes = differences(old, value)
 
-    publication = communication_publication(path, value)
+    publication = replace(communication_publication(path, value), observed=observed)
     evidence = (
-        RevisionEvidence("communication", "communication.json", publication.content)
+        RevisionEvidence(
+            "communication", "communication.json", publication.content, observed
+        )
         if identity is not None and old != value
         else None
     )
@@ -235,11 +240,13 @@ def _save_communication_settings(
             try:
                 content = path.read_bytes()
             except Exception as read_error:
-                if missing and isinstance(read_error, FileNotFoundError):
+                if observed.state == "missing" and isinstance(
+                    read_error, FileNotFoundError
+                ):
                     raise exc from None
                 return _SettingsSaveFailure(exc, None, str(read_error))
             if (
-                content == before_content
+                content == observed.content
                 and old is not None
                 and old.diagnostic == previous.diagnostic
             ):
@@ -1550,13 +1557,21 @@ class CommunicationPage(QWidget):
                 identity = self._application.identity if self._application else None
 
                 def power_save() -> CommunicationPreferences:
-                    saved = (
-                        defaults
-                        if missing and not path.exists()
-                        else load_communication_preferences(path)
-                    )
+                    observed = ObservedConfiguration.read(path)
+                    if observed.content is not None:
+                        saved = load_communication_preferences(
+                            path, content=observed.content
+                        )
+                    elif missing:
+                        saved = defaults
+                    else:
+                        raise ConfigurationError(
+                            "Communication settings disappeared; reload before Save"
+                        )
                     value = replace(saved, web=replace(saved.web, enabled=target))
-                    publication = communication_publication(path, value)
+                    publication = replace(
+                        communication_publication(path, value), observed=observed
+                    )
                     if identity is not None:
                         with identity.change(
                             "communication.web_power",
@@ -1568,8 +1583,9 @@ class CommunicationPage(QWidget):
                                 "communication",
                                 "communication.json",
                                 publication.content,
+                                observed,
                             )
-                            if saved != value or not path.exists()
+                            if saved != value or observed.state == "missing"
                             else None,
                         ):
                             publication.publish()

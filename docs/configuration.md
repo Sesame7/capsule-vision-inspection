@@ -23,6 +23,10 @@ Save flushes and fsyncs a same-directory temporary file before atomic publicatio
 A failed replacement preserves the previous file. A first publication of a new
 Recipe must not overwrite an existing identity.
 
+Recipe, Cameras and Connections recheck the observed source immediately before
+publication. A detected change stops that file's Save and requires reload.
+Connections can still repair an invalid or unreadable file through explicit Save.
+
 `app.json` accepts `last_applied_recipe_id` (nonempty text or null) and
 `language`. Missing preferences default to no selection and `zh`. An unsupported
 language gives a visible in-memory Chinese fallback and blocks preference writes
@@ -291,8 +295,10 @@ uv run --no-sync python -m capsule_vision.application.account_maintenance --entr
 ## History storage
 
 Normal History uses SQLite schema 4 with its own writer and may have WAL/SHM
-sidecars. Audit uses a separate schema 2 store and writer. Unsupported schemas
-are reported without silent reset or general migration. [History retention and reports](architecture.md#production-history) · [Audit evidence](architecture.md#audit-trail)
+sidecars. The separate Audit writer upgrades schema 2 to 3 in one transaction.
+Existing revisions keep their identities and original evidence. A failed upgrade
+rolls back and makes Audit unavailable. Unsupported versions require explicit
+recovery. [History retention and reports](architecture.md#production-history) · [Audit evidence](architecture.md#audit-trail)
 
 ### Portable History review
 

@@ -17,8 +17,12 @@ from uuid import uuid4
 
 from capsule_vision.communication.fins import MAX_WRITE_WORDS
 from capsule_vision.communication.modbus_tcp import MAX_WRITE_REGISTERS
+from capsule_vision.configuration import load_camera_sources, load_machine_layout
+from capsule_vision.configuration._io import ObservedConfiguration, decode_json
+from capsule_vision.configuration.models import text as configuration_text
 from capsule_vision.diagnostics import RuntimeDiagnostics
 
+from .configuration_changes import CompleteChanges, complete_changes
 from .identity_models import (
     AuthorizationError,
     IdentityError,
@@ -176,6 +180,7 @@ class RevisionEvidence:
     artifact: str
     resource: str
     content: bytes
+    before: ObservedConfiguration | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -208,6 +213,53 @@ class ConfigurationRevision:
     @property
     def confirmed(self) -> bool:
         return self.record.outcome == "success"
+
+
+@dataclass(frozen=True, slots=True)
+class RevisionDetail:
+    recipe_name: str = ""
+    cameras: tuple[str, ...] = ()
+    channels: tuple[tuple[int, ...], ...] = ()
+    comparison: CompleteChanges | None = None
+
+    @classmethod
+    def from_content(
+        cls, artifact: str, resource: str, content: bytes
+    ) -> RevisionDetail:
+        if artifact == "recipe":
+            # A saved name does not depend on today's process parameter catalog.
+            obj = decode_json(content.decode("utf-8"))
+            if isinstance(obj, dict):
+                name = cast(dict[str, object], obj).get("display_name")
+                return cls(recipe_name=configuration_text(name, "display_name"))
+            return cls()
+        if artifact == "sources":
+            sources = load_camera_sources(Path(resource), content=content)
+            return cls(cameras=tuple(c.camera_id for c in sources.cameras))
+        if artifact != "machine":
+            return cls()
+        machine = load_machine_layout(Path(resource), content=content)
+        return cls(
+            cameras=machine.layout.camera_ids,
+            channels=tuple(
+                tuple(s.channel_id for s in c.slots) for c in machine.layout.cameras
+            ),
+        )
+
+
+NO_REVISION_DETAIL = RevisionDetail()
+REVISION_ARTIFACTS = {
+    "recipe.save": "recipe",
+    "vision.layout": "machine",
+    "vision.sources": "sources",
+    "communication.save": "communication",
+}
+
+
+def _verified_content(content: bytes, digest: str) -> bytes:
+    if sha256(content).hexdigest() != digest:
+        raise ValueError("Configuration revision hash mismatch")
+    return content
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,6 +318,60 @@ def error_outcome(error: BaseException) -> str:
     if isinstance(error, CancelledError):
         return "cancelled"
     return "failed"
+
+
+def _open_schema(db: sqlite3.Connection) -> None:
+    with db:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version != 3:
+            db.execute("BEGIN IMMEDIATE")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+        if (
+            version == 0
+            and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        ):
+            for sql in (
+                """CREATE TABLE operations(id TEXT PRIMARY KEY, utc TEXT NOT NULL,
+                    actor_id TEXT NOT NULL, username TEXT NOT NULL, action TEXT NOT NULL,
+                    target TEXT NOT NULL, old_value TEXT NOT NULL, new_value TEXT NOT NULL)""",
+                "CREATE INDEX audit_time ON operations(utc)",
+                "CREATE INDEX audit_actor ON operations(username)",
+                "CREATE INDEX audit_actor_id ON operations(actor_id)",
+                "CREATE INDEX audit_action ON operations(action)",
+                """CREATE TABLE completions(id TEXT PRIMARY KEY REFERENCES operations(id),
+                    utc TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL)""",
+                """CREATE TABLE configuration_revisions(id TEXT PRIMARY KEY REFERENCES operations(id),
+                    artifact TEXT NOT NULL, resource TEXT NOT NULL, sha256 TEXT NOT NULL, content BLOB NOT NULL)""",
+                "CREATE INDEX revision_resource ON configuration_revisions(artifact,resource)",
+                """CREATE TRIGGER revision_immutable_update BEFORE UPDATE ON configuration_revisions
+                    BEGIN SELECT RAISE(ABORT,'Immutable configuration revision'); END""",
+                """CREATE TRIGGER revision_immutable_delete BEFORE DELETE ON configuration_revisions
+                    BEGIN SELECT RAISE(ABORT,'Immutable configuration revision'); END""",
+            ):
+                db.execute(sql)
+            version = 2
+        if version not in (2, 3):
+            raise AuditUnavailable("Unsupported audit database")
+        db.execute(
+            "SELECT o.id,o.utc,actor_id,username,action,target,old_value,new_value,c.utc,outcome,detail FROM operations o LEFT JOIN completions c USING(id) LIMIT 0"
+        )
+        db.execute(
+            "SELECT id,artifact,resource,sha256,content FROM configuration_revisions LIMIT 0"
+        )
+        if version == 2:
+            for column in (
+                "before_state TEXT NOT NULL DEFAULT 'legacy' CHECK(before_state IN ('legacy','missing','unavailable','valid'))",
+                "before_sha256 TEXT",
+                """before_content BLOB CHECK(
+                    (before_content IS NULL AND before_sha256 IS NULL AND before_state != 'valid') OR
+                    (typeof(before_content)='blob' AND typeof(before_sha256)='text'
+                     AND length(before_sha256)=64 AND before_state IN ('valid','unavailable')))""",
+            ):
+                db.execute("ALTER TABLE configuration_revisions ADD COLUMN " + column)
+            db.execute("PRAGMA user_version=3")
+        db.execute(
+            "SELECT before_state,before_sha256,before_content FROM configuration_revisions LIMIT 0"
+        )
 
 
 class AuditTrail:
@@ -356,42 +462,7 @@ class AuditTrail:
                 db = connect(self.path, timeout=1)
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("PRAGMA synchronous=FULL")
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-                if (
-                    version == 0
-                    and not db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
-                ):
-                    db.executescript("""
-                        BEGIN IMMEDIATE;
-                        CREATE TABLE operations(id TEXT PRIMARY KEY, utc TEXT NOT NULL,
-                            actor_id TEXT NOT NULL, username TEXT NOT NULL, action TEXT NOT NULL,
-                            target TEXT NOT NULL, old_value TEXT NOT NULL, new_value TEXT NOT NULL);
-                        CREATE INDEX audit_time ON operations(utc);
-                        CREATE INDEX audit_actor ON operations(username);
-                        CREATE INDEX audit_actor_id ON operations(actor_id);
-                        CREATE INDEX audit_action ON operations(action);
-                        CREATE TABLE completions(id TEXT PRIMARY KEY REFERENCES operations(id),
-                            utc TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL);
-                        CREATE TABLE configuration_revisions(
-                            id TEXT PRIMARY KEY REFERENCES operations(id),
-                            artifact TEXT NOT NULL, resource TEXT NOT NULL,
-                            sha256 TEXT NOT NULL, content BLOB NOT NULL);
-                        CREATE INDEX revision_resource ON configuration_revisions(artifact,resource);
-                        CREATE TRIGGER revision_immutable_update BEFORE UPDATE ON configuration_revisions
-                            BEGIN SELECT RAISE(ABORT,'Immutable configuration revision'); END;
-                        CREATE TRIGGER revision_immutable_delete BEFORE DELETE ON configuration_revisions
-                            BEGIN SELECT RAISE(ABORT,'Immutable configuration revision'); END;
-                        PRAGMA user_version=2;
-                        COMMIT;
-                    """)
-                elif version != 2:
-                    raise AuditUnavailable("Unsupported audit database")
-                db.execute(
-                    "SELECT o.id,o.utc,actor_id,username,action,target,old_value,new_value,c.utc,outcome,detail FROM operations o LEFT JOIN completions c USING(id) LIMIT 0"
-                )
-                db.execute(
-                    "SELECT id,artifact,resource,sha256,content FROM configuration_revisions LIMIT 0"
-                )
+                _open_schema(db)
             except Exception as exc:
                 if db is not None:
                     db.close()
@@ -466,15 +537,21 @@ class AuditTrail:
                 raise ValueError("Revision evidence must accompany the original intent")
             self._intent(db, op)
             if evidence is not None:
+                prior = evidence.before
+                content = prior.content if prior is not None else None
                 values = (
                     op.id,
                     evidence.artifact,
                     evidence.resource,
                     evidence.sha256,
                     evidence.content,
+                    prior.state if prior is not None else "legacy",
+                    sha256(content).hexdigest() if content is not None else None,
+                    content,
                 )
                 if not db.execute(
-                    "INSERT INTO configuration_revisions VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                    "INSERT INTO configuration_revisions(id,artifact,resource,sha256,content,before_state,before_sha256,before_content) "
+                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
                     values,
                 ).rowcount:
                     if (
@@ -666,11 +743,58 @@ class AuditTrail:
             ).fetchone()
             if row is None:
                 raise ValueError("Configuration revision not found")
-            content = bytes(row[0])
-            if sha256(content).hexdigest() != row[1]:
-                raise ValueError("Configuration revision hash mismatch")
+            content = _verified_content(bytes(row[0]), row[1])
             self._authorize_review(revision)
             return content
+
+        return self._submit(read, write=False)
+
+    def revision_detail(
+        self, operation: AuditOperation, revision: int
+    ) -> Future[RevisionDetail]:
+        """Verify and compare this intent's files on the Audit owner before delivery."""
+        revision = self._authorize_review(revision)
+
+        def read(db: sqlite3.Connection) -> RevisionDetail:
+            self._authorize_review(revision)
+            artifact = REVISION_ARTIFACTS[operation.action]
+            row = db.execute(
+                "SELECT content,sha256,before_state,before_sha256,before_content FROM configuration_revisions "
+                "WHERE id=? AND artifact=? AND resource=?",
+                (operation.id, artifact, operation.target),
+            ).fetchone()
+            labels = NO_REVISION_DETAIL
+            if row is not None:
+                content = _verified_content(bytes(row[0]), row[1])
+                state, digest, raw = row[2:]
+                if state == "legacy":
+                    try:
+                        labels = RevisionDetail.from_content(
+                            artifact, operation.target, content
+                        )
+                    except ValueError, RecursionError:
+                        # Historical summaries are independent of their optional display labels.
+                        pass
+                else:
+                    if state not in ("valid", "missing", "unavailable") or (
+                        (raw is None) != (digest is None)
+                        or (state == "valid" and raw is None)
+                        or (state == "missing" and raw is not None)
+                    ):
+                        raise ValueError("Invalid observed configuration evidence")
+                    prior = (
+                        _verified_content(bytes(raw), digest)
+                        if raw is not None
+                        else None
+                    )
+                    comparison = complete_changes(
+                        artifact, operation.target, state, prior, content
+                    )
+                    labels = RevisionDetail(
+                        recipe_name=comparison.recipe_name, comparison=comparison
+                    )
+            self._authorize_review(revision)
+            return labels
 
         return self._submit(read, write=False)
 

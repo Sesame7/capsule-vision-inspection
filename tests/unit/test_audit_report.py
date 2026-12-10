@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
@@ -23,10 +24,12 @@ from capsule_vision.application.account_maintenance import initialize_administra
 from capsule_vision.application.audit import (
     AUDIT_CHANGE_LIMIT,
     CONFIGURATION_SUMMARY_VALUE_LENGTH,
+    NO_REVISION_DETAIL,
     AuditAccount,
     AuditOperation,
     AuditQuery,
     AuditRecord,
+    RevisionDetail,
 )
 from capsule_vision.application.audit_presentation import (
     ACTION_CAPTIONS,
@@ -888,6 +891,104 @@ def test_first_communication_save_can_record_prior_status_without_field_values()
         (),
         "Before: Configuration file unreadable\nRequested value: No individual field values recorded",
     )
+
+
+def test_local_configuration_identifies_only_supported_camera_and_channel_rows() -> (
+    None
+):
+    def caption(
+        action: str,
+        field: str,
+        before: str = "",
+        after: str = "",
+        labels: RevisionDetail = NO_REVISION_DETAIL,
+    ) -> str:
+        entry = AuditRecord(
+            1,
+            operation(
+                action, "resource", 0, before + field + " = 10", after + field + " = 12"
+            ),
+            "success",
+            "",
+            "",
+        )
+        table = configuration_details(entry, "en", labels=labels).tables[0]
+        return table.rows[-1][0]
+
+    folder = "cameras[0].folder"
+    sparse = RevisionDetail(cameras=("CAM4",))
+    assert caption("vision.sources", folder, labels=sparse) == "CAM4 · Image folder"
+    assert caption("vision.sources", folder) == "Cameras [0] · Image folder"
+    id_field = "cameras[0].camera_id = "
+    assert (
+        caption(
+            "vision.sources", folder, id_field + "CAM1\n", id_field + "CAM4\n", sparse
+        )
+        == "Cameras [0] · Image folder"
+    )
+    assert (
+        caption("vision.sources", folder, id_field + "CAM4\n", id_field + "CAM4\n")
+        == "CAM4 · Image folder"
+    )
+    field = "layout.cameras[1].slots[2].rect.height"
+    layout = RevisionDetail(
+        cameras=("CAM1", "CAM2"), channels=((1, 2, 3, 4, 5, 6), (7, 8, 9, 10, 11, 12))
+    )
+    assert (
+        caption("vision.layout", field, labels=layout)
+        == "CAM2 · CH09 · Height (pixels)"
+    )
+    conflict = "layout.cameras[1].slots[2].channel_id = 32\n"
+    assert "CH09" not in caption("vision.layout", field, conflict, conflict, layout)
+    conflict = "layout.cameras[1].slots[2].slot = 3\n"
+    assert "CH09" not in caption("vision.layout", field, conflict, conflict, layout)
+
+
+def test_verified_recipe_name_respects_requested_values_and_existing_name_row() -> None:
+    op = operation("recipe.save", "local", 0, "product_code = A", "product_code = B")
+    record = AuditRecord(1, op, "unresolved", "", "")
+    labels = RevisionDetail(recipe_name="Line 2")
+    local = configuration_details(record, "en", labels=labels)
+    assert local.notices == ("Recipe name · Requested value · Line 2",)
+    renamed = replace(
+        record,
+        operation=replace(
+            op, before="display_name = Line 1", after="display_name = Line 2"
+        ),
+    )
+    local = configuration_details(renamed, "en", labels=labels)
+    assert not local.notices and local.tables[0].rows == (
+        ("Recipe name", "Line 1", "Line 2"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("0", "W0.1"),
+        ("511", "W511.1"),
+        ("512", "512"),
+        ("16.0", "16.0"),
+        ("—", "—"),
+        ("１６", "１６"),
+    ],
+)
+def test_local_run_bit_keeps_recorded_before_and_requested_value(
+    word: str, expected: str
+) -> None:
+    op = operation(
+        "communication.save",
+        "communication.json",
+        0,
+        "status.running_address = " + word,
+        "status.running_address = 216",
+    )
+    record = AuditRecord(1, op, "unresolved", "", "")
+    (table,) = configuration_details(record, "en").tables
+    assert table.headers[-1] == "Requested value"
+    assert table.rows == (("Run bit", expected, "W216.1"),)
+    pdf_tables, pdf_text = details(record, "en")
+    assert not pdf_tables and "W216.1" not in pdf_text
 
 
 @pytest.mark.parametrize("aggregate_limit", (False, True))
