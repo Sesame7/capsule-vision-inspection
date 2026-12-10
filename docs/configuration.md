@@ -57,6 +57,9 @@ Alternative Name, digitalSignature key usage and the document-signing EKU
 `1.3.6.1.5.5.7.3.36`. Use certificate identity fields suitable for disclosure
 to report recipients. [Document-signing EKU](https://www.rfc-editor.org/rfc/rfc9336.html)
 
+IT's [offline provisioning procedure](report-certificate-provisioning.md) covers
+CA custody, workstation enrollment, revocation and recovery.
+
 To renew, install a certificate for the same URI under the configured CA with a
 later validity start and give the runtime account access to its key. The newest
 currently eligible certificate wins. A tie or an inaccessible selected key

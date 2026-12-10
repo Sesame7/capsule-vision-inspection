@@ -1,0 +1,46 @@
+# Run OpenSSL from the selected offline authority's own directory.
+[ca]
+default_ca = authority
+
+[authority]
+dir = .
+database = $dir/index.txt
+serial = $dir/serial
+crlnumber = $dir/crlnumber
+new_certs_dir = $dir/newcerts
+certificate = $dir/ca.pem
+private_key = $dir/private/ca.p8
+default_md = sha256
+default_crl_days = 30
+crl_extensions = crl
+policy = names
+unique_subject = no
+copy_extensions = none
+
+[names]
+commonName = supplied
+
+[req]
+distinguished_name = names
+
+[root_ca]
+basicConstraints = critical,CA:TRUE,pathlen:1
+keyUsage = critical,keyCertSign,cRLSign
+extendedKeyUsage = 1.3.6.1.5.5.7.3.36
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+
+[issuing_request]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+extendedKeyUsage = 1.3.6.1.5.5.7.3.36
+
+[issuing_ca]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+extendedKeyUsage = 1.3.6.1.5.5.7.3.36
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+
+[crl]
+authorityKeyIdentifier = keyid:always
