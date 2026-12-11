@@ -33,6 +33,7 @@ from .alarm_records import AlarmEvent, AlarmQuery, AlarmRecord
 from .alarm_report import AlarmReportRequest
 from .audit import AuditOperation, error_outcome
 from .audit_report import AuditReportRequest
+from .basler import CameraFailureEvidence
 from .batch_records import BatchSelection
 from .batch_review import BatchInformation, BatchSetup, StartAccount
 from .history import HistoryContext, ProductionHistory
@@ -1676,7 +1677,12 @@ class ProductionApplication:
                         ):
                             self._candidate_requires_preparation = True
                         self._issue = ApplicationIssue(
-                            "startup", "startup_failed", type(exc).__name__, str(exc)
+                            "startup",
+                            "camera_connection"
+                            if CameraFailureEvidence.from_error(exc) is not None
+                            else "startup_failed",
+                            type(exc).__name__,
+                            str(exc),
                         )
                         self._stop_requested = True
             with self._condition:

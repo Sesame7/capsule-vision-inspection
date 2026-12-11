@@ -96,6 +96,11 @@ is passive and never commands W10.7. Connected idle cameras retrieve and release
 frames. A requested idle preview uses the existing connection without admitting
 a production Cycle.
 
+Start and manual Connect identify affected CameraIds from the saved serial
+mapping used for that attempt. Status details give the observed discovery,
+control-access or initialization failure, configured serials and recovery
+steps. Disconnect retains the feedback until a connection reaches ARMED.
+
 Connection-lifetime ImageNumber ordinals determine membership. Consecutive
 BlockID and ImageNumber are checked per serial. A new ordinal before the
 previous capture group completes, an observed gap or ambiguous metadata stops

@@ -409,15 +409,56 @@ def test_complete_order_metadata_and_owned_pixels(sdk: SDK) -> None:
 @pytest.mark.parametrize("problem", ["missing", "duplicate", "inaccessible"])
 def test_inventory_failure_never_opens_or_arms(sdk: SDK, problem: str) -> None:
     if problem == "missing":
-        sdk.infos.pop()
+        serial = sdk.infos.pop().serial
     elif problem == "duplicate":
+        serial = sdk.infos[0].serial
         sdk.infos.append(sdk.infos[0])
     else:
-        sdk.inaccessible = SERIALS[0]
+        sdk.inaccessible = serial = SERIALS[0]
     backend = sdk_boundary.PylonBackend()
-    with pytest.raises(RuntimeError, match="missing or duplicated|unavailable"):
+    with pytest.raises(
+        RuntimeError, match="missing or duplicated|unavailable"
+    ) as caught:
         backend.inventory(SERIALS)
+    evidence = basler.CameraFailureEvidence.from_error(caught.value)
+    assert evidence and evidence.reasons == {serial: problem}
     assert not sdk.cameras and not sdk.events and backend.cleanup() == ()
+
+
+def test_inventory_reports_all_observed_serial_problems(
+    sdk: SDK, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = sdk_boundary.PylonBackend()
+    original = sdk.infos.copy()
+    sdk.infos = [
+        info
+        for info in reversed(original)
+        if info.serial not in (SERIALS[1], SERIALS[4])
+    ]
+    sdk.infos.extend((Info(SERIALS[3]), Info("999")))
+    with pytest.raises(RuntimeError) as caught:
+        backend.inventory(SERIALS)
+    evidence = basler.CameraFailureEvidence.from_error(caught.value)
+    assert evidence and evidence.reasons == {
+        SERIALS[1]: "missing",
+        SERIALS[4]: "missing",
+        SERIALS[3]: "duplicate",
+    }
+
+    sdk.infos = original
+
+    def accessible(info: Info, _access: int) -> bool:
+        return info.serial not in (SERIALS[2], SERIALS[4])
+
+    monkeypatch.setattr(sdk, "IsDeviceAccessible", accessible)
+    with pytest.raises(RuntimeError) as caught:
+        backend.inventory(SERIALS)
+    evidence = basler.CameraFailureEvidence.from_error(caught.value)
+    assert evidence and evidence.reasons == {
+        SERIALS[2]: "inaccessible",
+        SERIALS[4]: "inaccessible",
+    }
+    assert not sdk.cameras and not sdk.events
 
 
 @pytest.mark.parametrize(
@@ -435,13 +476,15 @@ def test_preparation_and_arming_failures_cleanup_without_invitation(
 ) -> None:
     setattr(sdk, problem, SERIALS[2])
     source = ContinuousBaslerSource(CAMERAS, SERIALS, clock=sdk.clock)
-    with pytest.raises(error, match=message):
+    with pytest.raises(error, match=message) as caught:
         source.run(
             Event(),
             begin=lambda _: pytest.fail("No cycle may begin"),
             submit=lambda _: pytest.fail("No frame may be admitted"),
             on_armed=lambda _: pytest.fail("Failed preparation cannot report ARMED"),
         )
+    evidence = basler.CameraFailureEvidence.from_error(caught.value)
+    assert evidence and evidence.reasons == {SERIALS[2]: "initialization"}
     assert_closed(sdk)
     assert source.cleanup_safe
     if problem in ("wrong_identity", "wrong_source", "open_failure"):
@@ -460,6 +503,34 @@ def test_unsupported_readiness_is_reported_without_fabrication(sdk: SDK) -> None
 
     source.run(stop, begin=lambda _: None, submit=lambda _: None, on_armed=armed)
     assert stop.is_set() and source.cleanup_safe
+    assert_closed(sdk)
+
+
+def test_arming_error_retains_previously_observed_unready_cameras(
+    sdk: SDK, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk.not_ready = SERIALS[1]
+    original = Camera.WaitForFrameTriggerReady
+
+    def readiness(camera: Camera, timeout: int, handling: int) -> bool:
+        if camera.serial == SERIALS[3]:
+            raise OSError("Readiness check failed")
+        return original(camera, timeout, handling)
+
+    monkeypatch.setattr(Camera, "WaitForFrameTriggerReady", readiness)
+    source = ContinuousBaslerSource(CAMERAS, SERIALS, clock=sdk.clock)
+    with pytest.raises(OSError, match="Readiness check failed") as caught:
+        source.run(
+            Event(),
+            begin=lambda _: None,
+            submit=lambda _: None,
+            on_armed=lambda _: pytest.fail("Incomplete readiness cannot report ARMED"),
+        )
+    evidence = basler.CameraFailureEvidence.from_error(caught.value)
+    assert evidence and evidence.reasons == {
+        SERIALS[1]: "initialization",
+        SERIALS[3]: "initialization",
+    }
     assert_closed(sdk)
 
 

@@ -51,7 +51,12 @@ from capsule_vision.application import (
 )
 from capsule_vision.application.alarm_report import AlarmReportRequest
 from capsule_vision.application.audit_report import AuditReportRequest
-from capsule_vision.application.basler_connection import ConnectionState
+from capsule_vision.application.basler import CameraFailureEvidence
+from capsule_vision.application.basler_connection import (
+    ConnectionFailure,
+    ConnectionState,
+    SourceConnectionSnapshot,
+)
 from capsule_vision.application.editing import RecipeEditorSession
 from capsule_vision.application.folder_replay import FolderSourceError
 from capsule_vision.application.identity_models import Role
@@ -125,6 +130,43 @@ _START_WAIT_HINTS = (
     "source_connecting",
     "source_disconnecting",
 )
+
+
+def _camera_failure_text(
+    failure: ConnectionFailure, language: Language, detail: str
+) -> tuple[str, str]:
+    captions = {
+        "missing": "source_not_discovered",
+        "duplicate": "source_multiple_matches",
+        "inaccessible": "source_control_unavailable",
+        "initialization": "source_init_failed",
+    }
+    reasons = {item.reason for item in failure.cameras}
+    caption = text("source_connection_error", language)
+    details: list[str] = []
+    if failure.cameras:
+        ids = ", ".join(str(item.camera_id) for item in failure.cameras)
+        observed = " / ".join(
+            text(key, language) for reason, key in captions.items() if reason in reasons
+        )
+        caption = f"{technical_run(ids, language)} · {observed}"
+    for item in failure.cameras:
+        row = (
+            f"{technical_run(str(item.camera_id), language)} · {text('source_serial', language)} "
+            f"{technical_run(item.serial, language)}"
+        )
+        if len(reasons) > 1:
+            row += f" · {text(captions[item.reason], language)}"
+        details.append(row)
+    if reasons & {"missing", "duplicate"}:
+        details.append(text("source_check_serials", language))
+    if not reasons or reasons & {"inaccessible", "initialization"}:
+        details.append(text("source_check_control", language))
+    details.append(f"{failure.exception_type}: {failure.message}")
+    details.extend(
+        line for line in detail.splitlines() if line != failure.exception_type
+    )
+    return caption, "\n".join(details)
 
 
 class PlayerButton(QPushButton):
@@ -215,6 +257,7 @@ class MainWindow(QMainWindow):
         self._command_issues: dict[str, tuple[str, str | None]] = {}
         self._preferences_detail = ""
         self._source_issue: tuple[str | None, str] | None = None
+        self._camera_failure: ConnectionFailure | None = None
         self._closing = False
         self._presenting_identity = False
         self.setMinimumSize(*Style.minimum)
@@ -1067,8 +1110,19 @@ class MainWindow(QMainWindow):
         self.context_control.setCurrentIndex(1 if actions["secondary"] else 0)
 
     @Slot(object)
-    def _source_ready_changed(self, _source: object) -> None:
-        if self.snapshot.state is ApplicationState.STARTING:
+    def _source_ready_changed(self, source: object) -> None:
+        failure = (
+            source.failure if isinstance(source, SourceConnectionSnapshot) else None
+        )
+        changed = failure != self._camera_failure
+        self._camera_failure = failure
+        if (
+            changed
+            and failure is None
+            and self._command_issues.get("start", ("", None))[0] == "source_fault"
+        ):
+            self._command_issues.pop("start")
+        if changed or self.snapshot.state is ApplicationState.STARTING:
             self._render()
 
     @Slot(object)
@@ -1269,6 +1323,12 @@ class MainWindow(QMainWindow):
                 # A first replay Step can also complete with the Start owner's failure.
                 # A later admission rejection must keep its own evidence.
                 issue = self.bridge.application.snapshot().last_issue
+                if CameraFailureEvidence.from_error(cause) is not None and (
+                    issue is None or issue.code != "camera_connection"
+                ):
+                    # Delivery can follow a successful reconnect.
+                    self._render()
+                    return
                 if (
                     issue
                     and issue.stage == "startup"
@@ -1276,7 +1336,11 @@ class MainWindow(QMainWindow):
                     == (type(cause).__name__, str(cause))
                 ):
                     key = (
-                        "source_error" if source_error is not None else "startup_error"
+                        "source_fault"
+                        if issue.code == "camera_connection"
+                        else "source_error"
+                        if source_error is not None
+                        else "startup_error"
                     )
                     diagnostic = "\n".join(
                         dict.fromkeys((issue.exception_type, type(error).__name__))
@@ -1511,6 +1575,7 @@ class MainWindow(QMainWindow):
         }
         fault = snapshot.state is ApplicationState.FAULT
         detail = ""
+        camera_feedback = False
         if event_key in ("fault_note", "issue_note"):
             key = {
                 "startup": "startup_error",
@@ -1523,6 +1588,7 @@ class MainWindow(QMainWindow):
             message = text(key, language)
             if issue:
                 detail = issue.exception_type
+                camera_feedback = issue.code == "camera_connection" and not fault
         elif warning or fault:
             message = self._status_message(
                 event_key, text(event_key, language), command
@@ -1560,13 +1626,19 @@ class MainWindow(QMainWindow):
             else:
                 message = text(hint, language)
                 warning = hint not in _START_WAIT_HINTS
+                camera_feedback = hint == "source_connection_error"
         command_issue = (
             self._command_issues[command]
             if command and event_key == "command_error"
             else None
         )
-        if command_issue and command_issue[0] in ("startup_error", "source_error"):
+        if command_issue and command_issue[0] in (
+            "startup_error",
+            "source_error",
+            "source_fault",
+        ):
             detail = command_issue[1] or ""
+            camera_feedback = command_issue[0] == "source_fault"
         if self._source_issue and event_key == "command_error":
             camera, exception_type = self._source_issue
             source_caption = " · ".join(
@@ -1606,10 +1678,17 @@ class MainWindow(QMainWindow):
             workspace.feedback if workspace is not None and page == 4 else None
         )
         if vision_feedback is not None and not (
-            fault or self._closing or snapshot.last_issue or self._source_issue
+            fault
+            or self._closing
+            or snapshot.last_issue
+            or self._source_issue
+            or (
+                vision_feedback[0] == "source_fault" and warning and not camera_feedback
+            )
         ):
             key, detail = vision_feedback
             message, warning = text(key, language), True
+            camera_feedback = key == "source_fault"
             if detail == message:
                 detail = ""
         archive = self.bridge.archive_snapshot
@@ -1629,6 +1708,19 @@ class MainWindow(QMainWindow):
             key, detail = self.records_export.feedback
             message = text(key, language)
             warning = key not in ("report_writing", "report_saved", "report_cancelled")
+        if self._camera_failure is not None and (
+            camera_feedback
+            or (
+                not (message or warning or fault or self._closing)
+                and page in (0, 4)
+                and isinstance(self.bridge.application, SourceProductionApplication)
+                and self.bridge.application.basler_available
+            )
+        ):
+            message, detail = _camera_failure_text(
+                self._camera_failure, language, detail
+            )
+            warning = True
         self._event_text = message
         reset_help = (
             text("fault_reset_available", language)

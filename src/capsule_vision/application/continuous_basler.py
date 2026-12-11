@@ -19,8 +19,10 @@ from capsule_vision.inspection import CameraId, CycleId, Frame, FrameId
 from .basler import (
     AcquisitionMetadata,
     CameraCleanup,
+    CameraFailureEvidence,
     CameraReadiness,
     CameraSettings,
+    initializing_camera,
     validate_serials,
 )
 from .basler_control import BaslerAdmissionControl
@@ -151,19 +153,30 @@ class ContinuousBaslerSource:
             for serial in self.serials:
                 if stop.is_set():
                     return
-                settings.append(backend.prepare(serial))
+                with initializing_camera(serial):
+                    settings.append(backend.prepare(serial))
             on_prepared(tuple(settings))
             if stop.is_set():
                 return
             readiness = backend.arm()
-            if tuple(row.serial for row in readiness) != self.serials or any(
-                row.supported and row.ready is not True for row in readiness
-            ):
+            if tuple(row.serial for row in readiness) != self.serials:
                 raise RuntimeError("Incomplete or unsuccessful camera readiness")
-            if any(backend.available(serial, 0) for serial in self.serials):
-                raise RuntimeError(
-                    "Pre-ARMED images make acquisition ordinals ambiguous"
+            unready = [
+                row.serial
+                for row in readiness
+                if row.supported and row.ready is not True
+            ]
+            if unready:
+                raise CameraFailureEvidence.attach(
+                    RuntimeError("Incomplete or unsuccessful camera readiness"),
+                    dict.fromkeys(unready, "initialization"),
                 )
+            for serial in self.serials:
+                with initializing_camera(serial):
+                    if backend.available(serial, 0):
+                        raise RuntimeError(
+                            "Pre-ARMED images make acquisition ordinals ambiguous"
+                        )
             on_armed(ContinuousArmedAcquisition(self.serials, self._clock(), readiness))
             cursor = 0
             while not stop.is_set():

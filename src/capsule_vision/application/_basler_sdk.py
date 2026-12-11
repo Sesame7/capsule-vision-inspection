@@ -20,10 +20,13 @@ from .basler import (
     AcquisitionMetadata,
     BaslerDevice,
     CameraCleanup,
+    CameraFailureEvidence,
     CameraReadiness,
     CameraSettings,
+    ConnectionFailureReason,
     FeatureValue,
     acquisition_issue,
+    initializing_camera,
 )
 
 _FEATURES = (
@@ -135,22 +138,40 @@ class PylonBackend:
     def inventory(self, serials: tuple[str, ...]) -> None:
         infos = _items(_call(self.factory, "EnumerateDevices"))
         found = [_str(_call(info, "GetSerialNumber")) for info in infos]
-        bad = [s for s in serials if found.count(s) != 1]
-        if bad:
-            raise RuntimeError(
-                f"Required serials missing or duplicated: {bad}; found={found}"
+        reasons: dict[str, ConnectionFailureReason] = {
+            serial: "missing" if count == 0 else "duplicate"
+            for serial in serials
+            if (count := found.count(serial)) != 1
+        }
+        if reasons:
+            raise CameraFailureEvidence.attach(
+                RuntimeError(
+                    f"Required serials missing or duplicated: {list(reasons)}; found={found}"
+                ),
+                reasons,
             )
         self.infos = {s: infos[found.index(s)] for s in serials}
         for serial, info in self.infos.items():
-            if not _bool(
-                _call(
-                    self.factory,
-                    "IsDeviceAccessible",
-                    info,
-                    _attr(self.pylon, "DeviceAccessMode_Control"),
+            try:
+                accessible = _bool(
+                    _call(
+                        self.factory,
+                        "IsDeviceAccessible",
+                        info,
+                        _attr(self.pylon, "DeviceAccessMode_Control"),
+                    )
                 )
-            ):
-                raise RuntimeError(f"Camera unavailable for control: {serial}")
+            except Exception as exc:
+                reasons[serial] = "initialization"
+                CameraFailureEvidence.attach(exc, reasons)
+                raise
+            if not accessible:
+                reasons[serial] = "inaccessible"
+        if reasons:
+            raise CameraFailureEvidence.attach(
+                RuntimeError(f"Camera unavailable for control: {', '.join(reasons)}"),
+                reasons,
+            )
 
     def _read(self, device: _Device, name: str) -> FeatureValue | None:
         node = _call(_call(device.camera, "GetNodeMap"), "GetNode", name)
@@ -254,33 +275,38 @@ class PylonBackend:
             _attr(self.pylon, "PixelType_BGR8packed"),
         )
         for device in self.devices:
-            _set_attr(_attr(device.camera, "MaxNumBuffer"), "Value", 3)
-            _call(
-                device.camera,
-                "StartGrabbing",
-                _attr(self.pylon, "GrabStrategy_OneByOne"),
-                _attr(self.pylon, "GrabLoop_ProvidedByUser"),
-            )
-        rows: list[CameraReadiness] = []
-        for device in self.devices:
-            supported = _bool(_call(device.camera, "CanWaitForFrameTriggerReady"))
-            ready = (
-                _bool(
-                    _call(
-                        device.camera,
-                        "WaitForFrameTriggerReady",
-                        2000,
-                        _attr(self.pylon, "TimeoutHandling_ThrowException"),
-                    )
+            with initializing_camera(device.serial):
+                _set_attr(_attr(device.camera, "MaxNumBuffer"), "Value", 3)
+                _call(
+                    device.camera,
+                    "StartGrabbing",
+                    _attr(self.pylon, "GrabStrategy_OneByOne"),
+                    _attr(self.pylon, "GrabLoop_ProvidedByUser"),
                 )
-                if supported
-                else None
-            )
-            if not _bool(_call(device.camera, "IsGrabbing")):
-                raise RuntimeError(f"Not grabbing: {device.serial}")
+        rows: list[CameraReadiness] = []
+        unready: list[str] = []
+        for device in self.devices:
+            with initializing_camera(device.serial, unready):
+                supported = _bool(_call(device.camera, "CanWaitForFrameTriggerReady"))
+                ready = (
+                    _bool(
+                        _call(
+                            device.camera,
+                            "WaitForFrameTriggerReady",
+                            2000,
+                            _attr(self.pylon, "TimeoutHandling_ThrowException"),
+                        )
+                    )
+                    if supported
+                    else None
+                )
+                if not _bool(_call(device.camera, "IsGrabbing")):
+                    raise RuntimeError(f"Not grabbing: {device.serial}")
             rows.append(
                 CameraReadiness(device.serial, supported, ready, perf_counter())
             )
+            if ready is False:
+                unready.append(device.serial)
         return tuple(rows)
 
     def _device(self, serial: str) -> _Device:

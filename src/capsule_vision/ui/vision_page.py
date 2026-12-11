@@ -46,7 +46,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from capsule_vision.application.basler import BaslerDevice, discover_basler_devices
+from capsule_vision.application.basler import (
+    BaslerDevice,
+    CameraFailureEvidence,
+    discover_basler_devices,
+)
 from capsule_vision.application.basler_connection import (
     CameraSnapshot,
     ConnectionState,
@@ -969,7 +973,7 @@ class VisionPage(QWidget):
             return
 
         def completed(_value: object, error: BaseException | None) -> None:
-            if error is not None:
+            if error is not None and CameraFailureEvidence.from_error(error) is None:
                 self._report_error(error, "source_connection_error")
             else:
                 self._error = ""
@@ -1966,6 +1970,13 @@ class VisionPage(QWidget):
             return "roi_geometry_error", self._bounds_issue
         if connection is None and self.connection is not None:
             connection = self.connection.source_snapshot()
+        if (
+            connection is not None
+            and connection.failure is not None
+            and self.sources is not None
+            and self.sources.saved.mode == "basler"
+        ):
+            return "source_fault", ""
         if connection is not None and connection.state is ConnectionState.FAULT:
             return "source_connection_error", connection.error
         return None

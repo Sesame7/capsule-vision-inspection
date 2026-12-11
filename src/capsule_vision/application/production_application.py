@@ -358,6 +358,9 @@ class SourceProductionApplication(ProductionApplication):
             self._cancelled_start_connection = False
             self._source_cameras = cameras
         self.connection.wait_connected()
+        with self._condition:
+            if self._issue is not None and self._issue.code == "camera_connection":
+                self._issue = None
 
     def disconnect_source(self, *, revision: int | None = None) -> None:
         with self._condition:

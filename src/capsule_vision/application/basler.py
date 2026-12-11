@@ -1,9 +1,46 @@
 """Basler discovery, serial validation and immutable SDK observations."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Literal, Self
 
 type FeatureValue = str | int | float | bool
+type ConnectionFailureReason = Literal[
+    "missing", "duplicate", "inaccessible", "initialization"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CameraFailureEvidence:
+    reasons: Mapping[str, ConnectionFailureReason]
+
+    @classmethod
+    def attach[E: Exception](
+        cls, error: E, reasons: Mapping[str, ConnectionFailureReason]
+    ) -> E:
+        # Lifecycle, Audit and diagnostics consume the original SDK exception type and chain.
+        error.__dict__["camera_failure_evidence"] = cls(MappingProxyType(dict(reasons)))
+        return error
+
+    @classmethod
+    def from_error(cls, error: object) -> Self | None:
+        evidence: object = getattr(error, "camera_failure_evidence", None)
+        return evidence if isinstance(evidence, cls) else None
+
+
+@contextmanager
+def initializing_camera(
+    serial: str, already_unready: Sequence[str] = ()
+) -> Generator[None]:
+    try:
+        yield
+    except Exception as exc:
+        CameraFailureEvidence.attach(
+            exc, dict.fromkeys((*already_unready, serial), "initialization")
+        )
+        raise
 
 
 def validate_serials(serials: Sequence[str]) -> tuple[str, ...]:

@@ -1043,6 +1043,17 @@ STRINGS: dict[str, tuple[str, str]] = {
     ),
     "source_unconfigured": ("未配置", "Unconfigured"),
     "source_not_discovered": ("未发现", "Not discovered"),
+    "source_multiple_matches": ("序列号重复", "Duplicate serial"),
+    "source_control_unavailable": ("无法取得控制权限", "Control access unavailable"),
+    "source_init_failed": ("初始化失败", "Initialization failed"),
+    "source_check_serials": (
+        "检查相机连接和已保存的序列号。在“相机”中断开连接，刷新设备后重新连接。",
+        "Check camera connections and saved serials. In Cameras, disconnect, refresh devices and reconnect.",
+    ),
+    "source_check_control": (
+        "在 pylon 中检查控制权限和采集设置，然后在“相机”中断开并重新连接。",
+        "Check control access and acquisition settings in pylon, then disconnect and reconnect in Cameras.",
+    ),
     "source_serial": ("相机序列号", "Camera serial"),
     "camera_setup": ("相机设置", "Camera setup"),
     "camera_number": ("相机 {number}", "Camera {number}"),

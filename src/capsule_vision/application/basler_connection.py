@@ -22,10 +22,16 @@ from capsule_vision.inference._validation import validate_image
 from capsule_vision.inspection import CameraId, CycleId, Frame
 from capsule_vision.runtime import CoordinatorStoppedError
 
-from .basler import AcquisitionMetadata, CameraSettings
+from .basler import (
+    AcquisitionMetadata,
+    CameraFailureEvidence,
+    CameraSettings,
+    ConnectionFailureReason,
+)
 from .basler_control import BaslerAdmissionControl
 from .continuous_basler import ContinuousArmedAcquisition, ContinuousBaslerSource
 from .models import ApplicationCapacityError, ApplicationStateError
+from .session import startup_interrupted
 
 
 class ConnectionState(Enum):
@@ -46,6 +52,35 @@ class ConnectedCamera:
 
 
 @dataclass(frozen=True, slots=True)
+class CameraConnectionFailure:
+    camera_id: CameraId
+    serial: str
+    reason: ConnectionFailureReason
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionFailure:
+    cameras: tuple[CameraConnectionFailure, ...]
+    exception_type: str
+    message: str
+
+    @classmethod
+    def capture(
+        cls, source: ContinuousBaslerSource, error: Exception
+    ) -> ConnectionFailure:
+        evidence = CameraFailureEvidence.from_error(error)
+        if evidence is None:
+            # The connection stage is known even when the SDK names no device.
+            CameraFailureEvidence.attach(error, {})
+        cameras = tuple(
+            CameraConnectionFailure(camera, serial, evidence.reasons[serial])
+            for camera, serial in zip(source.cameras, source.serials, strict=True)
+            if evidence is not None and serial in evidence.reasons
+        )
+        return cls(cameras, type(error).__name__, str(error))
+
+
+@dataclass(frozen=True, slots=True)
 class SourceConnectionSnapshot:
     state: ConnectionState
     cameras: tuple[ConnectedCamera, ...]
@@ -57,6 +92,7 @@ class SourceConnectionSnapshot:
     discarded_frames: int
     capture_camera: CameraId | None
     capture_waiting: bool
+    failure: ConnectionFailure | None = None
 
     @property
     def locked(self) -> bool:
@@ -126,6 +162,7 @@ class BaslerConnection:
         self._state = ConnectionState.DISCONNECTED
         self._cameras: tuple[ConnectedCamera, ...] = ()
         self._error = ""
+        self._failure: ConnectionFailure | None = None
         self._thread: Thread | None = None
         self._source: ContinuousBaslerSource | None = None
         self._binding: InspectionBinding | None = None
@@ -151,6 +188,7 @@ class BaslerConnection:
                 self._capture is not None
                 and self._capture.armed
                 and not self._capture.future.done(),
+                self._failure,
             )
 
     def begin_connect(
@@ -424,6 +462,7 @@ class BaslerConnection:
     def _prepared(self, settings: tuple[CameraSettings, ...]) -> None:
         assert self._source is not None
         rows: list[ConnectedCamera] = []
+        invalid: list[str] = []
         for camera, serial, setting in zip(
             self._source.cameras, self._source.serials, settings, strict=True
         ):
@@ -437,8 +476,16 @@ class BaslerConnection:
                 or type(height) is not int
                 or min(width, height) <= 0
             ):
-                raise ValueError(f"Actual camera dimensions unavailable: {serial}")
+                invalid.append(serial)
+                continue
             rows.append(ConnectedCamera(camera, serial, width, height, setting.model))
+        if invalid:
+            raise CameraFailureEvidence.attach(
+                ValueError(
+                    f"Actual camera dimensions unavailable: {', '.join(invalid)}"
+                ),
+                dict.fromkeys(invalid, "initialization"),
+            )
         with self._lock:
             self._cameras = tuple(rows)
 
@@ -450,6 +497,7 @@ class BaslerConnection:
                         "Connection stopped before ARMED", startup_cancelled=True
                     )
                 self._state = ConnectionState.CONNECTED
+                self._failure = None
             if source.diagnostics:
                 source.diagnostics.record(
                     "basler.connection", outcome="armed", cameras=len(_event.serials)
@@ -491,6 +539,12 @@ class BaslerConnection:
                     ConnectionState.FAULT if error else ConnectionState.DISCONNECTING
                 )
                 self._error = str(error) if error else ""
+                if (
+                    isinstance(error, Exception)
+                    and not self._ready.done()
+                    and not startup_interrupted(error)
+                ):
+                    self._failure = ConnectionFailure.capture(source, error)
             self.cancel_capture()
             if binding is not None and error is not None:
                 binding.failed(error)
