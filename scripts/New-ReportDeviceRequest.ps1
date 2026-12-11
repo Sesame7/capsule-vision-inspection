@@ -12,7 +12,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\z')][string]$DeviceName,
     [Parameter(Mandatory)][ValidatePattern('\A[A-Za-z][A-Za-z0-9+.-]*:[A-Za-z0-9:./_~-]+\z')][string]$DeviceUri,
     [Parameter(Mandatory)][string]$RuntimeAccount,
-    [Parameter(Mandatory)][string]$OutputPath
+    [Parameter(Mandatory)][string]$OutputPath,
+    [ValidatePattern('\A[A-Za-z0-9{}._ -]{1,160}\z')][string]$ExistingKeyContainer
 )
 $ErrorActionPreference = 'Stop'
 if ($DeviceName.Trim() -cne $DeviceName -or ([uri]::new($DeviceUri, [UriKind]::Absolute)).AbsoluteUri -cne $DeviceUri) {
@@ -24,6 +25,19 @@ if ([IO.Path]::GetExtension($request) -notin '.req', '.csr') { throw 'Choose a .
 $inf = [IO.Path]::ChangeExtension($request, '.inf')
 if ([IO.File]::Exists($request) -or [IO.File]::Exists($inf)) { throw 'Use a new request filename. The existing key and enrollment files are retained.' }
 $container = 'CapsuleVision-Report-' + [guid]::NewGuid().ToString('D')
+$keyOptions = @"
+KeyLength = 3072
+Exportable = FALSE
+ExportableEncrypted = FALSE
+PrivateKeyArchive = FALSE
+UserProtected = FALSE
+KeyUsageProperty = NCRYPT_ALLOW_SIGNING_FLAG
+SecurityDescriptor = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;$sid)"
+"@
+if ($ExistingKeyContainer) {
+    $container = $ExistingKeyContainer
+    $keyOptions = 'UseExistingKeySet = TRUE'
+}
 $spec = @"
 [Version]
 Signature="`$Windows NT`$"
@@ -31,31 +45,29 @@ Signature="`$Windows NT`$"
 Subject = "CN=$DeviceName"
 ProviderName = "Microsoft Software Key Storage Provider"
 KeyAlgorithm = RSA
-KeyLength = 3072
+$keyOptions
 HashAlgorithm = SHA256
 KeyContainer = "$container"
 MachineKeySet = TRUE
-Exportable = FALSE
-ExportableEncrypted = FALSE
-PrivateKeyArchive = FALSE
-UserProtected = FALSE
 Silent = TRUE
-KeyUsageProperty = NCRYPT_ALLOW_SIGNING_FLAG
 KeyUsage = 0x80
-SecurityDescriptor = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;$sid)"
 RequestType = PKCS10
 SuppressDefaults = TRUE
 [Extensions]
 2.5.29.17 = "{text}URL=$DeviceUri"
 2.5.29.37 = "{text}1.3.6.1.5.5.7.3.36"
 "@
-$stream = [IO.File]::Open($inf, 'CreateNew', 'Write', 'None')
+$scratch = Join-Path (Split-Path $request) ([guid]::NewGuid().ToString('N')+'.req')
+$draft = [IO.Path]::ChangeExtension($scratch,'.inf')
 try {
-    $bytes = [Text.Encoding]::ASCII.GetBytes($spec)
-    $stream.Write($bytes, 0, $bytes.Length)
-} finally { $stream.Dispose() }
-& "$env:SystemRoot\System32\certreq.exe" -new -machine -q $inf $request
-if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($request)) { throw "Machine enrollment failed. Inspect $inf before retrying." }
+    [IO.File]::WriteAllText($draft,$spec,[Text.Encoding]::ASCII)
+    [IO.File]::Move($draft,$inf)
+    & "$env:SystemRoot\System32\certreq.exe" -new -machine -q $inf $scratch
+    if ($LASTEXITCODE -ne 0 -or ![IO.File]::Exists($scratch)) { throw "Machine enrollment failed. Inspect $inf before retrying." }
+    [IO.File]::Move($scratch,$request)
+} finally {
+    foreach ($file in $draft,$scratch) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+}
 $der = [IO.File]::ReadAllBytes($request)
 if ($der[0] -ne 0x30) {
     $pem = [Text.Encoding]::ASCII.GetString($der)

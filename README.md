@@ -52,6 +52,9 @@ entry. To troubleshoot a normal launch, add `--diagnostics standard` or
 uv run --no-sync python app.py --history "E:\Copied History"
 ```
 
+Use the standalone [Report Certificate Manager](docs/report-certificate-provisioning.md#enroll-and-renew-a-workstation)
+to provision an offline signing workstation.
+
 ## Development and validation
 
 Use `tests/unit` for domain contracts, `tests/integration` for workflows and

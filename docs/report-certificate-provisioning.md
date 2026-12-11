@@ -49,52 +49,41 @@ openssl x509 -in issuer.pem -outform DER -out report-issuer.cer
 
 ## Enroll and renew a workstation
 
-1. In elevated Windows PowerShell on the station, run the [request helper](../scripts/New-ReportDeviceRequest.ps1).
-   It grants the runtime SID read/use on the new signing key. Retain the sibling
-   INF locally. Transfer the public CSR to the issuer and authenticate its
-   printed DER fingerprint independently.
-2. On the offline issuer, use PowerShell 7.4+ and OpenSSL with the
-   [issuance helper](../scripts/Issue-ReportDeviceCertificate.ps1). Take the CN
-   and URI from the approved inventory. The helper verifies proof of possession
-   and the complete requested extension set. It retains the approval, request
-   and issued certificate under `requests/<CSR SHA-256>/`. After an interruption,
-   reconcile that record with `index.txt` and `newcerts/` before issuing again.
-   Supply `-OpenSsl` with the approved executable path if needed.
+On each computer, start the [Report Certificate Manager](../scripts/report_certificate_manager.py)
+from the application checkout.
 
 ```powershell
-.\New-ReportDeviceRequest.ps1 -DeviceName $Name -DeviceUri $Uri -RuntimeAccount $Account -OutputPath .\station.req
-.\Issue-ReportDeviceCertificate.ps1 -RequestPath .\station.req -ExpectedSha256 $WorkstationPin -DeviceName $Name -DeviceUri $Uri -CaDirectory $IssuerDirectory -OutputPath .\station.cer
+uv run --no-sync python scripts/report_certificate_manager.py
 ```
 
-3. On the station, match the DER file hashes (`Get-FileHash`) to the issuer's
-   receipt. Verify the issued PEM using
-   `openssl verify -trusted root.pem -untrusted issuer.pem issued.pem`.
-   Match its DER fingerprint to `station.cer`. Install
-   the verified issuer in LocalMachine `CA`. If the root is already trusted
-   by LocalMachine, use `certreq -accept -machine station.cer`. A signer
-   using an application-pinned root can instead associate the public leaf
-   with its matching machine key using the following elevated commands.
+1. **Workstation** — Enter the inventoried device name, stable URI and Windows
+   account that runs inspection. Choose **Generate and copy request** and approve
+   the Windows elevation prompt. Send the public request to the issuer. Confirm
+   its displayed SHA-256 over an independent channel. Repeating the action
+   reuses the recorded non-exportable machine key.
+2. **Issuer** — Under the CA owner's Windows account, select the issuing CA
+   directory, its public root certificate and local OpenSSL. Choose **Paste
+   device request**. Compare the name and URI with the inventory and the SHA-256
+   with the requesting workstation. Confirm and choose **Issue and copy package**.
+   Return the entire public text. The manager uses PowerShell 7.4+ and the
+   owner's existing `private/access.dpapi` to unlock the issuing key locally.
+   Retrying an approved request returns the same certificate. A mismatch between
+   the CA index, signed archive or approval stops issuance.
+3. **Workstation** — On the computer holding the key, enter the root SHA-256
+   supplied independently by IT. Copy the returned package, choose **Paste
+   certificate package**, then **Install and enable PDF signing**. This also
+   works for an existing request made with the PowerShell helper. The manager
+   checks the chain, proves possession of the matching machine key, installs the
+   public leaf and intermediate, and enables the [machine policy](configuration.md#pdf-certification).
+   Export a Records PDF as the runtime account and check its signer fingerprint.
+   Use the separate [trust procedure](configuration.md#trust-on-windows-verification-workstations)
+   for Windows or Acrobat verification workstations.
 
-```powershell
-Import-Certificate -FilePath .\report-issuer.cer -CertStoreLocation Cert:\LocalMachine\CA
-certutil -addstore My station.cer
-$leaf = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path .\station.cer).Path)
-certutil -csp "Microsoft Software Key Storage Provider" -repairstore My $leaf.Thumbprint
-```
-
-4. Install the pinned public root and [machine signing policy](configuration.md#pdf-certification)
-   in ProgramData. Restrict the directory and files to administrators and
-   SYSTEM for writes, with read/traverse for the runtime SID. Enable the policy
-   after provisioning the key. Export a Records PDF as the runtime account and
-   verify its signer fingerprint in an independent verifier. Use the
-   [trust deployment procedure](configuration.md#trust-on-windows-verification-workstations)
-   on each verification workstation.
-5. For renewal, repeat with a fresh request filename and key, the same approved
-   URI and a later validity start. Keep the prior certificate through the test
-   export. Verify the new signer and an older PDF before retiring the old
-   signing credential. An issuer renewal under the same root needs its new
-   public intermediate on the station. A root rollover requires an explicit
-   anchor and verifier-trust deployment.
+For a planned renewal, use the [request helper](../scripts/New-ReportDeviceRequest.ps1)
+with a fresh output filename, the same name and URI, and a later start date.
+Paste this new CSR on the Issuer tab. Keep the older credential through the test
+export. For a manually unlocked CA, the [issuance helper](../scripts/Issue-ReportDeviceCertificate.ps1)
+also supports the local OpenSSL password prompt. See each helper's parameters.
 
 ## Revocation and recovery
 
