@@ -1,5 +1,6 @@
 """A pinned CSR still needs a separate device identity and extension approval."""
 
+import ctypes
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -38,6 +39,70 @@ def issuer_shell() -> str:
     ):
         pytest.skip("The offline issuer requires PowerShell 7.4+")
     return shell
+
+
+@pytest.mark.parametrize("already_admin", [True, False])
+def test_workstation_helper_status_and_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, already_admin: bool
+) -> None:
+    scripts = tmp_path / "Enrollment tools"
+    scripts.mkdir()
+    monkeypatch.setenv("PSModulePath", str(tmp_path / "Caller-only modules"))
+    (scripts / "Set-ReportWorkstation.ps1").write_text(
+        r"""
+param($Action, [ValidateSet('Station 07', 'Report station')]$DeviceName, $DeviceUri, $RuntimeAccount)
+if ($env:PSModulePath -like '*Caller-only modules*') { exit 97 }
+$null = Get-Acl -LiteralPath $PSScriptRoot -ErrorAction Stop
+if ($Action -cne "Request" -or $RuntimeAccount -cne "FIELD\测试") { exit 99 }
+if ($DeviceName -ceq "Station 07") {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    [Console]::Out.WriteLine('unrelated standard output')
+    [Console]::Error.WriteLine('Recorded request mismatch · 请求不符')
+    exit 13
+}
+exit 0
+""",
+        encoding="utf-8-sig",
+    )
+    monkeypatch.setattr(enrollment, "SCRIPTS", scripts)
+    monkeypatch.setattr(ctypes.windll.shell32, "IsUserAnAdmin", lambda: already_admin)
+    # Run the real Windows relay under the test token, without requesting UAC.
+    # For an already elevated caller, even entering that relay fails the test.
+    broker = (
+        "exit 98"
+        if already_admin
+        else enrollment.RUN_AS_WORKSTATION.replace("-Verb RunAs ", "")
+    )
+    monkeypatch.setattr(enrollment, "RUN_AS_WORKSTATION", broker)
+    account, uri = r"FIELD\测试", "urn:example:report:station-07"
+    with pytest.raises(ValueError, match="code 13") as caught:
+        enrollment.workstation_request("Station 07", uri, account)
+    assert "Recorded request mismatch · 请求不符" in str(caught.value)
+    assert "unrelated standard output" not in str(caught.value)
+    with pytest.raises(ValueError, match="code 1[.]") as binding:
+        enrollment.workstation_request("Unknown station", uri, account)
+    assert "Unknown station" in str(binding.value)
+    builder, key = device_request()
+    csr = builder.sign(key, hashes.SHA256())
+    monkeypatch.setattr(
+        enrollment, "policy_path", lambda: tmp_path / "pdf-signing.json"
+    )
+    retained = enrollment.request_path(uri)
+    retained.parent.mkdir()
+    retained.write_bytes(csr.public_bytes(Encoding.PEM))
+    assert enrollment.workstation_request("Report station", uri, account).csr == csr
+
+
+def test_workstation_cancelled_elevation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ctypes.windll.shell32, "IsUserAnAdmin", lambda: False)
+    monkeypatch.setattr(
+        enrollment,
+        "RUN_AS_WORKSTATION",
+        "function Start-Process { throw [ComponentModel.Win32Exception]::new(1223) }\n"
+        + enrollment.RUN_AS_WORKSTATION,
+    )
+    with pytest.raises(ValueError, match="code 1223.*elevation was cancelled"):
+        enrollment.workstation_request("Station", "urn:test:station", "Station\\Test")
 
 
 def device_request() -> tuple[x509.CertificateSigningRequestBuilder, rsa.RSAPrivateKey]:

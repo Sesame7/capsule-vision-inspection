@@ -57,8 +57,10 @@ uv run --no-sync python scripts/report_certificate_manager.py
 ```
 
 1. **Workstation** — Enter the inventoried device name, stable URI and Windows
-   account that runs inspection. Choose **Generate and copy request** and approve
-   the Windows elevation prompt. Send the public request to the issuer. Confirm
+   account that runs inspection. Choose **Generate and copy request**. An
+   Administrator session runs the helper directly. Other sessions prompt for
+   elevation. If enrollment fails, the status shows the exit code and available
+   Windows error text. Send the public request to the issuer. Confirm
    its displayed SHA-256 over an independent channel. Repeating the action
    reuses the recorded non-exportable machine key.
 2. **Issuer** — Under the CA owner's Windows account, select the issuing CA

@@ -1,7 +1,10 @@
 """Public clipboard formats and offline operations for the standalone certificate manager."""
 
+import base64
+import ctypes
 import getpass
 import json
+import mmap
 import os
 import re
 import shutil
@@ -11,6 +14,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -345,34 +349,102 @@ def request_path(uri: str) -> Path:
     )
 
 
+# ShellExecute's RunAs cannot redirect stderr. The elevated relay runs exactly the
+# same -File command and returns its stderr through a short-lived, pagefile-backed
+# mapping. It never opens a caller-supplied output file with administrator rights.
+_CAPTURE_WORKSTATION = r"""
+$ErrorActionPreference = 'Stop'
+$code = 1
+try {
+    $arguments = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('ARGS'))
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'), $arguments)
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardError = $true
+    $child = [Diagnostics.Process]::Start($start)
+    $err = [IO.MemoryStream]::new()
+    $child.StandardError.BaseStream.CopyTo($err)
+    $child.WaitForExit()
+    $code = $child.ExitCode
+    $bytes = $err.ToArray()
+} catch { $bytes = [Text.Encoding]::UTF8.GetBytes($_.Exception.Message) }
+try {
+    if ($code -and $bytes.Length) {
+        $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('CHANNEL', 'Write')
+        $view = $map.CreateViewStream(0, 0, 'Write')
+        $view.Write($bytes, 0, [Math]::Min($view.Length, $bytes.Length))
+        $view.Dispose()
+        $map.Dispose()
+    }
+} finally { exit $code }
+"""
+
+RUN_AS_WORKSTATION = r"""
+$ErrorActionPreference = 'Stop'
+try {
+    $argsLine = [Console]::In.ReadToEnd()
+    # UAC can use a different administrator's account to run the helper.
+    $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('CHANNEL', 'ReadPermissions,ChangePermissions')
+    try {
+        $admin = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+        $acl = $map.GetAccessControl()
+        $acl.AddAccessRule([Security.AccessControl.AccessRule[IO.MemoryMappedFiles.MemoryMappedFileRights]]::new($admin, 'Write', 'Allow'))
+        $map.SetAccessControl($acl)
+    } finally { $map.Dispose() }
+    $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argsLine -Verb RunAs -WindowStyle Hidden -Wait -PassThru
+    exit $p.ExitCode
+} catch {
+    $e = $_.Exception.GetBaseException()
+    [Console]::Error.WriteLine($e.Message)
+    if ($e -is [ComponentModel.Win32Exception]) { exit $e.NativeErrorCode }
+    exit 1
+}
+"""
+
+
 def _workstation(arguments: list[str]) -> None:
     shell = str(
         Path(os.environ["SystemRoot"], "System32/WindowsPowerShell/v1.0/powershell.exe")
     )
-    command = subprocess.list2cmdline(
-        [
-            "-NoProfile",
-            "-NonInteractive",
-            "-File",
-            str(SCRIPTS / "Set-ReportWorkstation.ps1"),
-            *arguments,
-        ]
-    )
-    # Only public, individually quoted -File arguments cross UAC. The child writes
-    # exclusively under the fixed, administrator-owned policy directory or machine stores.
-    wrapper = (
-        "$ErrorActionPreference='Stop';$a=[Console]::In.ReadToEnd().TrimEnd();"
-        "$p=Start-Process -FilePath ([Diagnostics.Process]::GetCurrentProcess().MainModule.FileName) "
-        "-ArgumentList $a -Verb RunAs -WindowStyle Hidden -Wait -PassThru;exit $p.ExitCode"
-    )
-    result = subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-Command", wrapper],
-        input=command,
-        text=True,
-        capture_output=True,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        check=False,
-    )
+    # PowerShell 7 only cleans its module paths when it launches 5.1 directly.
+    # Starting 5.1 through Python must let it build its own module search path.
+    env = {key: val for key, val in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    options = ["-NoProfile", "-NonInteractive"]
+    args = [*options, "-File", str(SCRIPTS / "Set-ReportWorkstation.ps1"), *arguments]
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        result = subprocess.run(
+            [shell, *args],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            check=False,
+        )
+        stderr = result.stderr
+    else:
+        channel = "Local\\ReportEnrollment-" + uuid4().hex
+        # The argument string is data for ProcessStartInfo, never PowerShell source.
+        argv = base64.b64encode(subprocess.list2cmdline(args).encode("utf-8")).decode(
+            "ascii"
+        )
+        relay = _CAPTURE_WORKSTATION.replace("CHANNEL", channel).replace("ARGS", argv)
+        broker = RUN_AS_WORKSTATION.replace("CHANNEL", channel)
+        with mmap.mmap(-1, 8192, tagname=channel) as diagnostic:
+            result = subprocess.run(
+                [shell, *options, "-Command", broker],
+                env=env,
+                input=subprocess.list2cmdline([*options, "-Command", relay]).encode(
+                    "ascii"
+                ),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                check=False,
+            )
+            stderr = diagnostic.read().rstrip(b"\0") or result.stderr
+    if not result.returncode:
+        return
     errors = {
         10: "Use the account that runs the application. Check its access to the machine key.",
         11: "This workstation has no matching non-exportable machine key. Install on the station that created the request.",
@@ -380,14 +452,21 @@ def _workstation(arguments: list[str]) -> None:
         13: "The existing request or machine keys are ambiguous. Inspect the local enrollment before retrying.",
         14: "The public files differ from the verified package. Paste the package again.",
         15: "Windows could not complete enrollment. Check the local key, enrollment files and administrative permissions.",
+        1223: "Windows elevation was cancelled. Approve the prompt to continue.",
     }
-    if result.returncode:
-        raise ValueError(
-            errors.get(
-                result.returncode,
-                "Workstation authorization did not complete. Check the Windows elevation prompt.",
-            )
-        )
+    try:
+        detail = stderr.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        detail = stderr.decode("oem", errors="replace")
+    hint = errors.get(
+        result.returncode,
+        "Windows PowerShell could not run the enrollment helper."
+        if detail.strip()
+        else "Run the Manager from Administrator PowerShell to inspect the helper error.",
+    )
+    raise ValueError(
+        f"Workstation enrollment exited with code {result.returncode}. {hint}\n{detail.strip()[:1200]}".rstrip()
+    )
 
 
 def workstation_request(name: str, uri: str, account: str) -> DeviceRequest:
