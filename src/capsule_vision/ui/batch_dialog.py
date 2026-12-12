@@ -45,12 +45,7 @@ class BatchDialog(QDialog):
         self._lookup: str | None = None
         self._loaded_label: str | None = None
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(180)

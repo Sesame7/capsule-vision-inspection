@@ -46,10 +46,7 @@ class MaintenanceWindow(QDialog):
         self.form: CredentialDialog | None = None
         self.pending = False
         self.delivery = FutureDelivery()
-        self.delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(self.delivery.detach, Qt.ConnectionType.DirectConnection)
+        self.delivery.connect(self, self._completed)
         self.setWindowTitle(text("identity_maintenance", language))
         apply_theme(
             self,

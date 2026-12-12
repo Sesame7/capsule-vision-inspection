@@ -1,13 +1,11 @@
 """Paginated A4 production reports. The export worker owns this canvas."""
 
 import os
-import sqlite3
 from collections.abc import Mapping
 from datetime import datetime
 from functools import cache
 from itertools import zip_longest
 from pathlib import Path
-from threading import Event
 from typing import cast
 
 from reportlab.lib.pagesizes import A4, landscape
@@ -15,8 +13,6 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
-
-from capsule_vision.localization.languages import Language
 
 from .audit_presentation import disclosed_business_text
 from .defect_records import Category
@@ -457,32 +453,30 @@ class _Pages:
 
 
 def write_pdf(
-    db: sqlite3.Connection,
+    data: ReportData,
     path: Path,
-    language: Language,
-    cancel: Event,
     *,
     sample: bool = False,
     review: ReviewSignature | None = None,
 ) -> None:
     """Render a report; sample marking is an explicit engineering-only opt-in."""
     _glyphs()
-    data = ReportData(db, language, cancel)
     pages = _Pages(data, path, sample=sample)
     pages.summary()
     if data.scope == "defects":
         for i, (keys, widths) in enumerate(_matrix_columns(data, pages.body)):
             if i:
                 pages.page()
-            pages.table(data.matrix_table(keys), widths)
+            pages.table(data.table(keys), widths)
     else:
-        for table in data.tables():
-            pages.table(table)
+        pages.table(data.table())
     for note in data.notes():
         pages.paragraph(note, gap=4)
     if data.scope == "batch":
         if review is not None:
-            pages.paragraph(review.caption(language, disclose=disclosed_business_text))
+            pages.paragraph(
+                review.caption(data.language, disclose=disclosed_business_text)
+            )
         pages.signatures()
     data.check()
     pages.save()

@@ -1,9 +1,10 @@
 """Future notifications cross to Qt through an explicitly queued connection."""
 
+from collections.abc import Callable
 from concurrent.futures import Future
 from threading import Lock
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 
 
 class _Emitter(QObject):
@@ -11,16 +12,18 @@ class _Emitter(QObject):
 
 
 class FutureDelivery:
-    """Callbacks retain this gate, never a window/bridge. Detach serializes emit.
-
-    The unparented sender survives destruction of the receiving bridge until
-    detach disables callbacks and schedules its deletion on the Qt thread.
-    """
+    """Workers retain only the gate. Detach fences emission before Qt teardown."""
 
     def __init__(self) -> None:
         self.emitter = _Emitter()
         self._lock = Lock()
         self._active = True
+
+    def connect(
+        self, receiver: QObject, slot: Callable[[str, object, object], None]
+    ) -> None:
+        self.emitter.completed.connect(slot, Qt.ConnectionType.QueuedConnection)
+        receiver.destroyed.connect(self.detach, Qt.ConnectionType.DirectConnection)
 
     def detach(self) -> None:
         with self._lock:

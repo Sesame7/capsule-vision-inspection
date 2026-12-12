@@ -357,12 +357,7 @@ class CommunicationPage(QWidget):
         self._auto_timer.setInterval(1000)
         self._auto_timer.timeout.connect(self._auto_tick)
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self._monitor = QTimer(self)
         self._monitor.setInterval(20)
         self._monitor.timeout.connect(self._finish)

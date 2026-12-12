@@ -2,10 +2,10 @@
 
 ## Prepare the authorities
 
-Create production authorities in a controlled offline environment with distinct
-production names and owner-controlled key protection. Keep the root offline
-between issuer or root-CRL ceremonies. Give the issuing CA its own key, custody
-and issuance database. Distribute only public certificates and signed CRLs.
+Use distinct production identities and owner-controlled keys in a controlled
+offline environment. Keep the root offline except for issuer and root CRL work.
+Give the issuer separate custody and records. Distribute only public certificates
+and signed CRLs.
 
 | Certificate | RSA / SHA-256 profile | Maximum validity |
 | --- | --- | --- |
@@ -13,18 +13,15 @@ and issuance database. Distribute only public certificates and signed CRLs.
 | Document issuing CA | 4096 bits, CA path length 0, certificate and CRL signing | 15 years |
 | Workstation | 3072 bits, non-exportable machine key, digital signature, one approved URI SAN | 10 years |
 
-All three carry the document-signing EKU. Cap each child's expiry at its
-issuer's expiry. Record UTC validity, serial numbers and SHA-256 fingerprints
-of the DER certificates. Reserve a stable URI and display name per device in
-the approved inventory. Record the Windows account that actually runs it.
+Require document-signing EKU throughout and cap child validity at issuer expiry.
+Record UTC validity, serials and SHA-256 of DER certificates. Inventory each
+device’s stable URI, name and actual Windows runtime account.
 
-For the OpenSSL 4 commands below, give each authority a new owner-only
-directory on offline storage outside source checkouts and cloud sync. Copy
-the [CA configuration](../scripts/report-ca.cnf) as `ca.cnf`.
-Create `private/`, `requests/`, `newcerts/` and an empty `index.txt`. Initialize
-`serial` with `openssl rand -hex 16` and `crlnumber` with `1000`, as separate
-single-line ASCII files. Run one CA writer at a time. OpenSSL prompts locally
-for the encrypted key's password.
+For each OpenSSL 4 authority use a new owner-only directory outside source
+checkouts and cloud sync. Copy [the profile](../scripts/report-ca.cnf) as
+`ca.cnf`. Create `private/`, `requests/`, `newcerts/` and empty `index.txt`.
+Initialize single-line ASCII `serial` with `openssl rand -hex 16` and `crlnumber`
+with `1000`. Run one writer. Enter key passwords only at the local prompt.
 
 ```powershell
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -aes-256-cbc -out private/ca.p8
@@ -34,11 +31,10 @@ openssl req -new -x509 -sha256 -config ca.cnf -extensions root_ca -key private/c
 openssl req -new -sha256 -config ca.cnf -reqexts issuing_request -key private/ca.p8 -subj "/CN=$IssuerName" -out issuer.req
 ```
 
-At the root, verify the issuer CSR's DER fingerprint against the issuer
-custodian's copy. Inspect `openssl req -in issuer.req -verify -text -noout`.
-Approve only the inventoried CN, RSA key, SHA-256 signature and the three
-extensions in `issuing_request`. Sign with the root's `issuing_ca` profile
-and return the public result as the issuer's `ca.pem`.
+At the root compare the issuer CSR’s DER fingerprint with the custodian’s copy.
+Run `openssl req -in issuer.req -verify -text -noout`. Require the inventoried
+CN, RSA key, SHA-256 signature and exactly the three `issuing_request` extensions.
+Sign under `issuing_ca` and return `issuer.pem` as the issuer’s `ca.pem`.
 
 ```powershell
 openssl ca -config ca.cnf -extensions issuing_ca -in issuer.req -enddate $IssuerEnd -notext -out issuer.pem
@@ -49,52 +45,43 @@ openssl x509 -in issuer.pem -outform DER -out report-issuer.cer
 
 ## Enroll and renew a workstation
 
-On each computer, start the [Report Certificate Manager](../scripts/report_certificate_manager.py)
-from the application checkout.
+Start [Report Certificate Manager](../scripts/report_certificate_manager.py)
+in each checkout.
 
 ```powershell
 uv run --no-sync python scripts/report_certificate_manager.py
 ```
 
-1. **Workstation** — Enter the inventoried device name, stable URI and Windows
-   account that runs inspection. Choose **Generate and copy request**. An
-   Administrator session runs the helper directly. Other sessions prompt for
-   elevation. If enrollment fails, the status shows the exit code and available
-   Windows error text. Send the public request to the issuer. Confirm
-   its displayed SHA-256 over an independent channel. Repeating the action
-   reuses the recorded non-exportable machine key.
-2. **Issuer** — Under the CA owner's Windows account, select the issuing CA
-   directory, its public root certificate and local OpenSSL. Choose **Paste
-   device request**. Compare the name and URI with the inventory and the SHA-256
-   with the requesting workstation. Confirm and choose **Issue and copy package**.
-   Return the entire public text. The manager uses PowerShell 7.4+ and the
-   owner's existing `private/access.dpapi` to unlock the issuing key locally.
-   Retrying an approved request returns the same certificate. A mismatch between
-   the CA index, signed archive or approval stops issuance.
-3. **Workstation** — On the computer holding the key, enter the root SHA-256
-   supplied independently by IT. Copy the returned package, choose **Paste
-   certificate package**, then **Install and enable PDF signing**. This also
-   works for an existing request made with the PowerShell helper. The manager
-   checks the chain, proves possession of the matching machine key, installs the
-   public leaf and intermediate, and enables the [machine policy](configuration.md#pdf-certification).
-   Export a Records PDF as the runtime account and check its signer fingerprint.
-   Use the separate [trust procedure](configuration.md#trust-on-windows-verification-workstations)
-   for Windows or Acrobat verification workstations.
+1. **Workstation** — Enter device name, stable URI and runtime account.
+   **Generate and copy request** reuses any recorded non-exportable key.
+   Send the public request. Confirm its displayed SHA-256 independently.
+   Administrators run the helper directly. Others approve elevation. On failure
+   check the status for exit code and Windows error.
+2. **Issuer** — As CA owner select the issuing directory, public root and local
+   OpenSSL. **Paste device request**, check name and URI against inventory and
+   compare the workstation fingerprint. Confirm **Issue and copy package**.
+   Return the entire public text. PowerShell 7.4+ unlocks the issuer via
+   `private/access.dpapi`. Retrying the approved request retrieves the same
+   certificate. Conflicting index, archive or approval records stop issuance.
+3. **Workstation** — On the machine holding the key, enter IT’s independently
+   supplied root SHA-256. **Paste certificate package**, then **Install and
+   enable PDF signing**. The Manager verifies the chain and key association,
+   installs leaf and intermediate and enables the [policy](configuration.md#pdf-certification).
+   Export a Records PDF as the runtime account and check the signer fingerprint.
+   [Windows and Acrobat verification](configuration.md#trust-on-windows-verification-workstations)
 
-For a planned renewal, use the [request helper](../scripts/New-ReportDeviceRequest.ps1)
-with a fresh output filename, the same name and URI, and a later start date.
-Paste this new CSR on the Issuer tab. Keep the older credential through the test
-export. For a manually unlocked CA, the [issuance helper](../scripts/Issue-ReportDeviceCertificate.ps1)
-also supports the local OpenSSL password prompt. See each helper's parameters.
+For renewal use the [request helper](../scripts/New-ReportDeviceRequest.ps1)
+with a fresh output filename and the same name and URI. Paste the new CSR in
+Issuer. Require a later validity start. Install as above and keep the old
+credential through the test export. The [issuance helper](../scripts/Issue-ReportDeviceCertificate.ps1)
+also supports a local OpenSSL password prompt for manual unlock.
 
 ## Revocation and recovery
 
-For a compromised device, disable signing or remove its access to the affected
-credential immediately. The exporter's offline certificate selection does
-not enforce revocation. Revoke the recorded serial on its issuing CA. For an
-issuer compromise, revoke the issuer at the root. For a root compromise,
-withdraw that trust anchor from signing and verification stations and establish
-a new hierarchy. Keep old public records for investigating earlier reports.
+Offline selection does not enforce revocation. Immediately disable signing or
+remove access to a compromised key. Revoke the device serial at its issuer,
+or a compromised issuer at the root. For root compromise withdraw trust at
+signers and verifiers and replace the hierarchy. Retain historical public records.
 
 ```powershell
 openssl ca -config ca.cnf -revoke "newcerts/$Serial.pem" -crl_reason keyCompromise
@@ -102,28 +89,22 @@ openssl ca -config ca.cnf -gencrl -crldays 30 -out current.crl.pem
 openssl crl -in current.crl.pem -outform DER -out current.crl
 ```
 
-Generate an initial CRL at both authorities. Refresh the issuer CRL before
-30 days and the root CRL before 180 days (use `-crldays 180` at the root).
-Redistribute after each revocation. Verify the issuer, signature, CRL number
-and next update, then install the public CRLs in the verifier's Windows
-`CA` store, for example `certutil -user -addstore CA current.crl`. For a
-mandatory offline status check, supply both current signed CRLs to
-`openssl verify -trusted root.pem -untrusted issuer.pem -CRLfile both-crls.pem -crl_check_all leaf.pem`.
-Reader can validate certification through Windows while reporting revocation
-as unavailable. B-B signing time comes from the signing computer.
+Initialize both CRLs. Refresh before 30 days for the issuer and 180 for the root
+(`-crldays 180`). Redistribute after revocations. Verify issuer, signature, CRL
+number and next update. Install public CRLs in the verifier’s Windows `CA` store
+with `certutil -user -addstore CA current.crl`. Reader may show unavailable
+revocation status. For mandatory offline checks use both current signed CRLs
+with `openssl verify -trusted root.pem -untrusted issuer.pem -CRLfile both-crls.pem -crl_check_all leaf.pem`.
 
-After every issuance or revocation, take a consistent backup of each affected
-authority. Include the encrypted PKCS#8 key, public chain, profiles, approvals,
-issued certificates, index and attributes, next serial and CRL number, current
-CRLs and recovery instructions. Use separate locally encrypted archives with
-encrypted filenames, e.g. `7z a -t7z -mhe=on -p ..\issuer-backup.7z .` from private
-staging. The owner retains the passwords separately and controls any offsite
-copy of the ciphertext. Machine-bound key protection alone is insufficient
-for a portable CA backup.
+After issuance or revocation, back up each affected CA consistently. Include
+encrypted PKCS#8 key, chain, profiles, approvals, issued certificates, index
+and attributes, next serial and CRL number, current CRLs and recovery steps.
+From private staging create separate encrypted archives with hidden filenames,
+e.g. `7z a -t7z -mhe=on -p ..\issuer-backup.7z .`. The owner holds portable
+passwords separately and controls offsite ciphertext. DPAPI alone is machine-bound.
 
-Rehearse extraction to a fresh offline directory. Match manifest hashes and CA
-public keys, sign a challenge, then revoke a test leaf and verify its rejection
-with a new CRL from the restored copy. Before resuming issuance, reconcile the
-latest serials, revocations and CRL numbers against the independent inventory.
-Keep a single authoritative writer. Re-enroll a lost workstation key with a new
-CSR and revoke the lost credential.
+Rehearse in a fresh offline directory. Verify manifest hashes and CA public
+keys, sign a challenge, revoke a test leaf on the restored copy and confirm
+rejection with its new CRL. Reconcile serials, revocations and CRL numbers
+against independent inventory before resuming a single writer. Revoke a lost
+workstation credential and re-enroll with a new CSR.

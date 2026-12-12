@@ -233,12 +233,7 @@ class RecipePage(QWidget):
         self._process_reader: ProcessPreviewReader | None = None
         self._process_stop: Event | None = None
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._model_observed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._model_observed)
         self._monitor = QTimer(self)
         self._monitor.setInterval(20)
         self._monitor.timeout.connect(self._finish_label_read)

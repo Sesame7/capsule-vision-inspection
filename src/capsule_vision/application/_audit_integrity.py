@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 from uuid import uuid4
 
-from .inspection_summary import MEANING, InspectionSummary, content_digest
+from .inspection_summary import MEANING, InspectionSummary
 
 REVISION_ARTIFACTS = {
     "recipe.save": "recipe",
@@ -39,7 +39,7 @@ class StoredReview(NamedTuple):
 
     def verify(self, target: str) -> InspectionSummary:
         if (
-            content_digest(self.content) != self.sha256
+            sha256(self.content).hexdigest() != self.sha256
             or self.meaning != MEANING
             or not self.full_name.strip()
         ):

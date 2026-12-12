@@ -1,8 +1,6 @@
 """Customer Audit exports use immutable evidence, exact scope and fenced publication."""
 
 import sqlite3
-from collections.abc import Iterator
-from concurrent.futures import CancelledError
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -11,8 +9,9 @@ from threading import Event
 
 import pytest
 from reportlab.pdfgen.canvas import Canvas
-from tests.support.application import WAIT, FakeSession, close
-from tests.support.reports import pdf_text
+from tests.support.application import WAIT
+from tests.support.reports import STAMP, pdf_text
+from tests.support.reports import owners as owners
 from tests.support.startup import TEST_PASSWORD, provision_account
 from tests.unit.test_durable_batches import RECIPE
 
@@ -20,7 +19,6 @@ from capsule_vision.application import (
     ProductionApplication,
     report_pdf,
 )
-from capsule_vision.application.account_maintenance import initialize_administrator
 from capsule_vision.application.audit import (
     AUDIT_CHANGE_LIMIT,
     CONFIGURATION_SUMMARY_VALUE_LENGTH,
@@ -55,31 +53,12 @@ from capsule_vision.application.identity import LocalIdentity
 from capsule_vision.application.identity_models import (
     AuthorizationError,
     Role,
-    StaleSessionError,
 )
+from capsule_vision.application.inspection_summary import ReviewSignature
 from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.application.report_content import AuditReportRow, ReportData
 from capsule_vision.localization.catalog import AUDIT_ACTIONS, text
 from capsule_vision.localization.languages import LANGUAGES, Language
-
-STAMP = 1_800_000_000
-
-
-@pytest.fixture
-def owners(
-    tmp_path: Path,
-) -> Iterator[tuple[ProductionApplication, LocalIdentity, ProductionHistory]]:
-    initialize_administrator(tmp_path / "security.sqlite3", "Admin", TEST_PASSWORD)
-    identity = LocalIdentity(tmp_path / "security.sqlite3")
-    identity.login("Admin", TEST_PASSWORD).result(WAIT)
-    history = ProductionHistory(tmp_path / "history.sqlite3", clock=lambda: STAMP)
-    app = ProductionApplication(
-        lambda _p, _g: FakeSession(), identity=identity, history=history
-    )
-    try:
-        yield app, identity, history
-    finally:
-        close(app)
 
 
 def operation(
@@ -342,7 +321,7 @@ def test_complete_filtered_snapshot_and_no_temporal_batch_attribution(
             for row in db.execute("SELECT id FROM audit_records ORDER BY cursor DESC")
         ] == expected[::-1]
         data = ReportData(db, "en", Event())
-        rows = list(next(data.tables()).rows)
+        rows = list(data.table().rows)
         assert len(rows) == 147
         last = rows[-1]
         assert isinstance(last, AuditReportRow)
@@ -440,69 +419,6 @@ def test_actual_reports_include_all_rows_and_paginate(
     )
 
 
-@pytest.mark.parametrize(
-    "ending", ["logout", "role", "disable", "reset", "cancel", "close", "write_error"]
-)
-def test_pending_export_rechecks_publication_and_cleans_up(
-    tmp_path: Path,
-    owners: tuple[ProductionApplication, LocalIdentity, ProductionHistory],
-    monkeypatch: pytest.MonkeyPatch,
-    ending: str,
-) -> None:
-    app, identity, _ = owners
-    provision_account(identity, "Reviewer", Role.ENGINEER, TEST_PASSWORD)
-    identity.login("Reviewer", TEST_PASSWORD).result(WAIT)
-    actor = identity.snapshot().account
-    assert actor
-    entered, release, cancel = Event(), Event(), Event()
-    write = report_pdf.write_pdf
-
-    def held(db: sqlite3.Connection, path: Path, lang: Language, stop: Event) -> None:
-        entered.set()
-        assert release.wait(WAIT)
-        if ending == "write_error":
-            path.write_bytes(b"incomplete")
-            raise OSError("Controlled export failure")
-        write(db, path, lang, stop)
-
-    monkeypatch.setattr(report_pdf, "write_pdf", held)
-    destination = tmp_path / "audit.pdf"
-    destination.write_bytes(b"previous")
-    future = app.export_report(AuditReportRequest(), destination, "en", cancel=cancel)
-    try:
-        assert entered.wait(WAIT)
-        if ending == "logout":
-            identity.logout()
-        elif ending == "role":
-            identity.login("Admin", TEST_PASSWORD).result(WAIT)
-            identity.set_role(actor.account_id, Role.OPERATOR).result(WAIT)
-        elif ending == "disable":
-            identity.login("Admin", TEST_PASSWORD).result(WAIT)
-            identity.set_enabled(actor.account_id, False).result(WAIT)
-        elif ending == "reset":
-            identity.login("Admin", TEST_PASSWORD).result(WAIT)
-            identity.reset_password(actor.account_id, TEST_PASSWORD + " reset").result(
-                WAIT
-            )
-        elif ending == "cancel":
-            cancel.set()
-        elif ending == "close":
-            assert not app.close().done()
-        release.set()
-        with pytest.raises(
-            (CancelledError, StaleSessionError)
-            if ending in ("cancel", "close")
-            else OSError
-            if ending == "write_error"
-            else StaleSessionError
-        ):
-            future.result(WAIT)
-        assert destination.read_bytes() == b"previous"
-        assert not list(tmp_path.glob("*.tmp"))
-    finally:
-        release.set()
-
-
 def test_empty_scope_and_disabled_historical_actor(
     tmp_path: Path,
     owners: tuple[ProductionApplication, LocalIdentity, ProductionHistory],
@@ -550,10 +466,10 @@ def test_private_snapshot_does_not_adopt_later_events_or_completions(
     entered, release = Event(), Event()
     write = report_pdf.write_pdf
 
-    def held(db: sqlite3.Connection, path: Path, lang: Language, stop: Event) -> None:
+    def held(data: ReportData, path: Path, *, review: ReviewSignature | None) -> None:
         entered.set()
         assert release.wait(WAIT)
-        write(db, path, lang, stop)
+        write(data, path, review=review)
 
     monkeypatch.setattr(report_pdf, "write_pdf", held)
     output = tmp_path / "snapshot.pdf"

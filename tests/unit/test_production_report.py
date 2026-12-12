@@ -26,6 +26,7 @@ from capsule_vision.application import (
 from capsule_vision.application.batch_review import BatchInformation, StartAccount
 from capsule_vision.application.history import HistoryContext, ProductionHistory
 from capsule_vision.application.identity_models import StaleSessionError
+from capsule_vision.application.inspection_summary import ReviewSignature
 from capsule_vision.application.report_content import ReportData
 from capsule_vision.application.report_scope import HistoryQuery, ReportRequest
 from capsule_vision.communication.endpoints import FinsTcpEndpoint
@@ -122,7 +123,7 @@ def test_pdf_uses_only_selected_batch_and_persisted_physical_outcomes(
         history.capture_report(request, snapshot, Event()).result(WAIT)
         with closing(sqlite3.connect(snapshot)) as db:
             data = ReportData(db, language, Event())
-            (table,) = data.tables()
+            table = data.table()
             assert table.headers == tuple(
                 text(key, language)
                 for key in (
@@ -227,15 +228,13 @@ def test_active_export_is_a_consistent_snapshot_and_releases_actual_worker(
     entered, release, cancel = Event(), Event(), Event()
     write = report_pdf.write_pdf
 
-    def held(
-        db: sqlite3.Connection, staged: Path, language: Language, stop: Event
-    ) -> None:
+    def held(data: ReportData, staged: Path, *, review: ReviewSignature | None) -> None:
         entered.set()
         assert release.wait(WAIT)
         if ending == "error":
             staged.write_bytes(b"incomplete")
             raise OSError("Controlled file failure")
-        write(db, staged, language, stop)
+        write(data, staged, review=review)
 
     monkeypatch.setattr(report_pdf, "write_pdf", held)
     target = tmp_path / "report.pdf"
@@ -285,9 +284,9 @@ def test_session_replacement_prevents_unpublished_report(
     write = report_pdf.write_pdf
 
     def hold_after_write(
-        db: sqlite3.Connection, staged: Path, language: Language, stop: Event
+        data: ReportData, staged: Path, *, review: ReviewSignature | None
     ) -> None:
-        write(db, staged, language, stop)
+        write(data, staged, review=review)
         entered.set()
         assert release.wait(WAIT)
 
@@ -423,7 +422,7 @@ def test_high_volume_report_length_business_fields_and_entire_batch_scope(
                 owner.capture_report(request, snap, Event()).result(WAIT)
                 with closing(sqlite3.connect(snap)) as db:
                     summary = ReportData(db, "en", Event())
-                    (table,) = summary.tables()
+                    table = summary.table()
                     total, run = summary.production_rows()
                     assert list(table.rows) == [total, run]
                     assert total[4:] == run[4:] and run[2] is None

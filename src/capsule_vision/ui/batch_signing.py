@@ -113,11 +113,8 @@ class BatchSigningDialog(QDialog):
         available = self.screen().availableGeometry().size()
         self.resize(min(980, available.width() - 24), min(650, available.height() - 64))
         self.delivery = FutureDelivery()
-        self.delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
+        self.delivery.connect(self, self._completed)
         self.finished.connect(self.delivery.detach)
-        self.destroyed.connect(self.delivery.detach, Qt.ConnectionType.DirectConnection)
         layout = QVBoxLayout(self)
 
         def label(value: str, row: QHBoxLayout | QVBoxLayout = layout) -> QLabel:

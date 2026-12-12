@@ -44,12 +44,15 @@ from .inspection_summary import (
     InspectionSummary,
     ReviewSignature,
     SignedSummary,
-    content_digest,
 )
+from .report_scope import report_snapshot
 
 AUDIT_CHANGE_LIMIT = 2048
 CONFIGURATION_SUMMARY_FIELDS = 16
 CONFIGURATION_SUMMARY_VALUE_LENGTH = 96
+_RECORD_COLUMNS = """o.rowid AS cursor,o.actor_id,o.username,o.action,o.target,
+    o.old_value,o.new_value,o.id,o.utc,coalesce(c.outcome,'unresolved') AS outcome,
+    coalesce(c.utc,'') AS completed,coalesce(c.detail,'') AS detail"""
 _SELECTED_RECIPE_NAME_PREFIX = "display_name = "
 # Bracketed unsigned words: the two brackets replace the last ", " separator.
 _PLC_WRITE_EVIDENCE_LIMIT = max(MAX_WRITE_WORDS, MAX_WRITE_REGISTERS) * len("65535, ")
@@ -177,6 +180,11 @@ class AuditRecord:
     outcome: str
     completed_utc: str
     detail: str
+
+    @classmethod
+    def from_row(cls, cursor: int, *values: str) -> AuditRecord:
+        """Decode the shared operation and completion columns."""
+        return cls(cursor, AuditOperation(*values[:8]), *values[8:])
 
     @property
     def selected_recipe_name(self) -> str:
@@ -649,16 +657,13 @@ class AuditTrail:
             where = " WHERE " + " AND ".join(clauses) if clauses else ""
             order = "ASC" if query.newer else "DESC"
             rows = db.execute(
-                "SELECT o.rowid,o.actor_id,o.username,o.action,o.target,o.old_value,o.new_value,o.id,o.utc,"
-                "coalesce(c.outcome,'unresolved'),coalesce(c.utc,''),coalesce(c.detail,'') "
+                f"SELECT {_RECORD_COLUMNS} "
                 "FROM operations o LEFT JOIN completions c USING(id)"
                 + where
                 + f" ORDER BY o.rowid {order} LIMIT 51",
                 args,
             )
-            records = tuple(
-                AuditRecord(row[0], AuditOperation(*row[1:9]), *row[9:]) for row in rows
-            )
+            records = tuple(AuditRecord.from_row(*row) for row in rows)
             if any(record.operation.action == "batch.review" for record in records):
                 self._verify_review_store(db)
             self._authorize_review(revision)
@@ -700,7 +705,7 @@ class AuditTrail:
                     session, "batch.review", summary.batch, after=summary.label
                 )
             evidence = StoredReview(
-                content_digest(content), content, account.full_name, MEANING
+                sha256(content).hexdigest(), content, account.full_name, MEANING
             )
             self._intent(db, op, review=evidence)
             self._terminal(db, op, "success", "", op.utc)
@@ -735,7 +740,7 @@ class AuditTrail:
                 JOIN operations o USING(id) JOIN completions c USING(id)
                 WHERE b.sha256=? AND o.target=? AND b.content=? AND c.outcome='success'
                 ORDER BY o.sequence DESC LIMIT 1""",
-                (content_digest(content), summary.batch, content),
+                (sha256(content).hexdigest(), summary.batch, content),
             ).fetchone()
             return ReviewSignature(*row) if row else None
 
@@ -806,17 +811,13 @@ class AuditTrail:
         def read(db: sqlite3.Connection) -> tuple[ConfigurationRevision, ...]:
             self._authorize_review(revision)
             rows = db.execute(
-                "SELECT o.rowid,o.actor_id,o.username,o.action,o.target,o.old_value,o.new_value,o.id,o.utc,"
-                "coalesce(c.outcome,'unresolved'),coalesce(c.utc,''),coalesce(c.detail,''),r.artifact,r.resource,r.sha256 "
+                f"SELECT {_RECORD_COLUMNS},r.artifact,r.resource,r.sha256 "
                 "FROM configuration_revisions r JOIN operations o USING(id) LEFT JOIN completions c USING(id) "
                 "WHERE r.artifact=? AND r.resource=? AND (? IS NULL OR o.rowid<?) ORDER BY o.rowid DESC LIMIT 51",
                 (artifact, resource, before, before),
             )
             result = tuple(
-                ConfigurationRevision(
-                    AuditRecord(row[0], AuditOperation(*row[1:9]), *row[9:12]),
-                    *row[12:],
-                )
+                ConfigurationRevision(AuditRecord.from_row(*row[:12]), *row[12:])
                 for row in rows
             )
             self._authorize_review(revision)
@@ -884,49 +885,24 @@ class AuditTrail:
             if cancel.is_set():
                 raise CancelledError()
             clauses, args = query.conditions()
-            db.execute("ATTACH DATABASE ? AS report", (str(snapshot),))
-            try:
-                with db:
-                    db.execute("BEGIN")
-                    db.set_progress_handler(lambda: int(cancel.is_set()), 4096)
-                    db.execute(
-                        """CREATE TABLE report.audit_records AS SELECT
-                        o.rowid AS cursor,o.actor_id,o.username,o.action,o.target,
-                        o.old_value,o.new_value,o.id,o.utc,coalesce(c.outcome,'unresolved') AS outcome,
-                        coalesce(c.utc,'') AS completed,coalesce(c.detail,'') AS detail
-                        FROM operations o LEFT JOIN completions c USING(id) WHERE """
-                        + (" AND ".join(clauses) or "1"),
-                        args,
-                    )
-                    db.execute(
-                        "CREATE UNIQUE INDEX report.audit_cursor ON audit_records(cursor)"
-                    )
-                    self._verify_review_store(db)
-                    if db.execute(
-                        "SELECT 1 FROM report.audit_records WHERE action='batch.review' AND outcome='success' LIMIT 1"
-                    ).fetchone():
-                        # Keep each signed snapshot on its operation so subsequent
-                        # Batch filtering removes both together.
-                        db.execute(
-                            "ALTER TABLE report.audit_records ADD COLUMN signed_summary BLOB"
-                        )
-                        db.execute(
-                            "ALTER TABLE report.audit_records ADD COLUMN signer_full_name TEXT"
-                        )
-                        db.execute("""UPDATE report.audit_records AS a
-                            SET (signed_summary,signer_full_name) =
-                                (SELECT b.content,b.full_name FROM main.batch_reviews b WHERE b.id=a.id)
-                            WHERE action='batch.review' AND outcome='success'""")
-                    self._authorize_review(revision)
-                    if cancel.is_set():
-                        raise CancelledError()
-            except sqlite3.OperationalError:
+            with report_snapshot(db, snapshot, cancel):
+                db.execute(
+                    f"""CREATE TABLE report.audit_records AS SELECT {_RECORD_COLUMNS},
+                    b.content AS signed_summary,b.full_name AS signer_full_name
+                    FROM operations o LEFT JOIN completions c USING(id)
+                    LEFT JOIN batch_reviews b ON b.id=o.id
+                        AND o.action='batch.review' AND c.outcome='success'
+                    WHERE """
+                    + (" AND ".join(clauses) or "1"),
+                    args,
+                )
+                db.execute(
+                    "CREATE UNIQUE INDEX report.audit_cursor ON audit_records(cursor)"
+                )
+                self._verify_review_store(db)
+                self._authorize_review(revision)
                 if cancel.is_set():
-                    raise CancelledError() from None
-                raise
-            finally:
-                db.set_progress_handler(None, 0)
-                db.execute("DETACH DATABASE report")
+                    raise CancelledError()
 
         return self._submit(capture, write=False)
 

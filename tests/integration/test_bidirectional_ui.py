@@ -31,8 +31,8 @@ from tests.support.application import FakeSession
 from tests.support.ng_capsules import sample
 from tests.support.qt import close_window, delete_widget, ensure_test_fonts, until
 from tests.support.qt import screen as screen
+from tests.support.reports import event, offer
 from tests.support.startup import authenticated_startup, saved_data
-from tests.unit.test_alarm_report import event, offer
 
 from capsule_vision.application import ApplicationState
 from capsule_vision.application.history_review import open_history_review

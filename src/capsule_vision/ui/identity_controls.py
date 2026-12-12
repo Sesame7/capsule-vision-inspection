@@ -816,12 +816,7 @@ class IdentityControls(QObject):
         # Detach fences worker callbacks before QObject destroys this sender on
         # Qt's thread, even if Python later collects a completed Future elsewhere.
         self._delivery.emitter.setParent(self)
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self.menu = QMenu(navbar.user)
         self.menu.setSeparatorsCollapsible(False)
         navbar.user.setMenu(self.menu)

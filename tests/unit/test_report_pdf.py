@@ -4,7 +4,7 @@ import re
 import secrets
 import sqlite3
 from collections import Counter
-from collections.abc import Iterator
+from concurrent.futures import CancelledError
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -15,13 +15,27 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen.canvas import Canvas
+from tests.support.application import WAIT
+from tests.support.reports import event, offer
+from tests.support.reports import owners as owners
+from tests.support.startup import TEST_PASSWORD, provision_account
 from tests.unit.test_report_matrix import matrix_snapshot
 
-from capsule_vision.application import report_identification
+from capsule_vision.application import (
+    ProductionApplication,
+    report_identification,
+    report_pdf,
+)
+from capsule_vision.application.alarm_report import AlarmReportRequest
 from capsule_vision.application.audit_presentation import (
     ChangeComparison,
     RecordedFields,
 )
+from capsule_vision.application.audit_report import AuditReportRequest
+from capsule_vision.application.history import ProductionHistory
+from capsule_vision.application.identity import LocalIdentity
+from capsule_vision.application.identity_models import Role, StaleSessionError
+from capsule_vision.application.inspection_summary import ReviewSignature
 from capsule_vision.application.report_content import AuditReportRow, ReportData, Table
 from capsule_vision.application.report_pdf import write_pdf
 from capsule_vision.localization.catalog import text
@@ -95,7 +109,7 @@ def test_landscape_print_bounds_and_finalized_localized_footers(
     before = datetime.now().astimezone().replace(microsecond=0)
     with closing(sqlite3.connect(snapshot)) as db:
         db.execute("UPDATE meta SET scope=?, observed=1000000000", (scope,))
-        write_pdf(db, path, language, Event())
+        write_pdf(ReportData(db, language, Event()), path)
     after = datetime.now().astimezone().replace(microsecond=0)
     assert len(pages) > 1 and pages == list(range(1, len(pages) + 1))
     captions = Counter(mark[3] for mark in marks)
@@ -223,9 +237,9 @@ def test_sample_is_explicit_background_only_and_preserves_report_content(
             fills.clear()
             path = tmp_path / f"SAMPLE-{index}.pdf"
             if sample is None:
-                write_pdf(db, path, language, Event())
+                write_pdf(ReportData(db, language, Event()), path)
             else:
-                write_pdf(db, path, language, Event(), sample=sample)
+                write_pdf(ReportData(db, language, Event()), path, sample=sample)
             assert len(pages) > 1
             assert any(value == "SAMPLE" for *_, value in marks)
             if index == 0:
@@ -252,8 +266,8 @@ def test_event_change_details_stay_together_or_split_without_losing_lines(
     draw, show = Canvas.drawString, Canvas.showPage
     oversized = detail_count > 25
 
-    def tables(_data: ReportData) -> Iterator[Table]:
-        yield Table(
+    def table(_data: ReportData) -> Table:
+        return Table(
             "Events",
             ("Event",),
             (1,),
@@ -274,14 +288,14 @@ def test_event_change_details_stay_together_or_split_without_losing_lines(
         pages.append(c.getPageNumber())
         show(c)
 
-    monkeypatch.setattr(ReportData, "tables", tables)
+    monkeypatch.setattr(ReportData, "table", table)
     monkeypatch.setattr(Canvas, "drawString", record)
     monkeypatch.setattr(Canvas, "showPage", page)
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("""CREATE TABLE meta AS SELECT 'audit' AS scope,
             1000000000 AS observed,NULL AS since,NULL AS until,NULL AS filter_label,
             0 AS unbatched,0 AS scoped_segment,NULL AS account""")
-        write_pdf(db, tmp_path / "events.pdf", "en", Event())
+        write_pdf(ReportData(db, "en", Event()), tmp_path / "events.pdf")
     assert len(pages) > 1
     captions = Counter(value for _, _, value in marks)
     content_pages = {
@@ -325,8 +339,8 @@ def test_audit_comparison_repeats_aligned_columns_across_page_breaks(
         (("Additional evidence", "\n".join(f"Single value {i}" for i in range(55))),),
     )
 
-    def tables(_data: ReportData) -> Iterator[Table]:
-        yield Table(
+    def table(_data: ReportData) -> Table:
+        return Table(
             "Events",
             ("Event",),
             (1,),
@@ -341,13 +355,13 @@ def test_audit_comparison_repeats_aligned_columns_across_page_breaks(
         marks.setdefault(value, []).append((c.getPageNumber(), x, y))
         draw(c, x, y, value)
 
-    monkeypatch.setattr(ReportData, "tables", tables)
+    monkeypatch.setattr(ReportData, "table", table)
     monkeypatch.setattr(Canvas, "drawString", record)
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("""CREATE TABLE meta AS SELECT 'audit' AS scope,
             1000000000 AS observed,NULL AS since,NULL AS until,NULL AS filter_label,
             0 AS unbatched,0 AS scoped_segment,NULL AS account""")
-        write_pdf(db, tmp_path / "comparison.pdf", "en", Event())
+        write_pdf(ReportData(db, "en", Event()), tmp_path / "comparison.pdf")
     before_x = marks["Before"][0][1]
     after_x = marks["Requested value"][0][1]
     assert marks["Field"][0][1] < before_x < after_x
@@ -367,3 +381,70 @@ def test_audit_comparison_repeats_aligned_columns_across_page_breaks(
         [(page, x, y)] = marks[f"Single value {i}"]
         assert page in single_pages and x == value_x and y > 14 * mm + 26
     assert len(marks["Audit event"]) == len(marks["Reasons: Timeout"]) == 1
+
+
+@pytest.mark.parametrize("report", [AuditReportRequest(), AlarmReportRequest()])
+@pytest.mark.parametrize(
+    "ending", ["logout", "role", "disable", "reset", "cancel", "close", "write_error"]
+)
+def test_pending_export_rechecks_publication_and_cleans_up(
+    tmp_path: Path,
+    owners: tuple[ProductionApplication, LocalIdentity, ProductionHistory],
+    monkeypatch: pytest.MonkeyPatch,
+    ending: str,
+    report: AuditReportRequest | AlarmReportRequest,
+) -> None:
+    app, identity, history = owners
+    if isinstance(report, AlarmReportRequest):
+        offer(history, [event()])
+        role, next_role = Role.OPERATOR, Role.ENGINEER
+    else:
+        role, next_role = Role.ENGINEER, Role.OPERATOR
+    actor = provision_account(identity, "Reviewer", role, TEST_PASSWORD)
+    identity.login(actor.username, TEST_PASSWORD).result(WAIT)
+    entered, release, cancel = Event(), Event(), Event()
+    write = report_pdf.write_pdf
+
+    def held(data: ReportData, path: Path, *, review: ReviewSignature | None) -> None:
+        entered.set()
+        assert release.wait(WAIT)
+        if ending == "write_error":
+            path.write_bytes(b"incomplete")
+            raise OSError("Controlled export failure")
+        write(data, path, review=review)
+
+    monkeypatch.setattr(report_pdf, "write_pdf", held)
+    destination = tmp_path / "report.pdf"
+    destination.write_bytes(b"previous")
+    future = app.export_report(report, destination, "en", cancel=cancel)
+    try:
+        assert entered.wait(WAIT)
+        if ending == "logout":
+            identity.logout()
+        elif ending in ("role", "disable", "reset"):
+            identity.login("Admin", TEST_PASSWORD).result(WAIT)
+            if ending == "role":
+                identity.set_role(actor.account_id, next_role).result(WAIT)
+            elif ending == "disable":
+                identity.set_enabled(actor.account_id, False).result(WAIT)
+            else:
+                identity.reset_password(
+                    actor.account_id, TEST_PASSWORD + " reset"
+                ).result(WAIT)
+        elif ending == "cancel":
+            cancel.set()
+        elif ending == "close":
+            assert not app.close().done()
+        release.set()
+        with pytest.raises(
+            (CancelledError, StaleSessionError)
+            if ending in ("cancel", "close")
+            else OSError
+            if ending == "write_error"
+            else StaleSessionError
+        ):
+            future.result(WAIT)
+        assert destination.read_bytes() == b"previous"
+        assert not list(tmp_path.glob("*.tmp"))
+    finally:
+        release.set()

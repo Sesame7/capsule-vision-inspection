@@ -16,7 +16,7 @@ from capsule_vision.localization.audit_wording import audit_text
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
-from .audit import AuditAccount, AuditOperation, AuditQuery, AuditRecord
+from .audit import AuditAccount, AuditQuery, AuditRecord
 from .audit_presentation import (
     BATCH_FIELDS,
     CONFIGURATION_ACTIONS,
@@ -47,6 +47,7 @@ from .audit_presentation import (
 from .identity_models import Role
 from .inspection_summary import InspectionSummary, ReviewSignature
 from .records_query import RecordsScope, associated_audit
+from .report_scope import report_snapshot
 
 if TYPE_CHECKING:
     from .history import ProductionHistory
@@ -79,54 +80,15 @@ class AuditReportRequest:
 
 
 def capture_links(db: sqlite3.Connection, path: Path, cancel: Event) -> None:
-    if cancel.is_set():
-        raise CancelledError()
-    db.execute("ATTACH DATABASE ? AS report", (str(path),))
-    try:
-        with db:
-            db.execute("BEGIN")
-            db.set_progress_handler(lambda: int(cancel.is_set()), 4096)
-            db.execute(
-                "CREATE TABLE report.batches AS SELECT uuid,label FROM main.batches"
-            )
-            db.execute("CREATE UNIQUE INDEX report.batch_uuid ON batches(uuid)")
-            db.execute("CREATE TABLE report.runs AS SELECT uuid,batch FROM main.runs")
-            db.execute("CREATE UNIQUE INDEX report.run_uuid ON runs(uuid)")
-            db.execute(
-                "CREATE TABLE report.cycles AS SELECT DISTINCT run_id,batch_label FROM main.cycles WHERE batch_label IS NULL"
-            )
-            db.execute("CREATE INDEX report.unbatched_run ON cycles(run_id)")
-    except sqlite3.OperationalError:
-        if cancel.is_set():
-            raise CancelledError() from None
-        raise
-    finally:
-        db.set_progress_handler(None, 0)
-        db.execute("DETACH DATABASE report")
-
-
-def record(row: sqlite3.Row) -> AuditRecord:
-    return AuditRecord(
-        row["cursor"],
-        AuditOperation(
-            *(
-                row[k]
-                for k in (
-                    "actor_id",
-                    "username",
-                    "action",
-                    "target",
-                    "old_value",
-                    "new_value",
-                    "id",
-                    "utc",
-                )
-            )
-        ),
-        row["outcome"],
-        row["completed"],
-        row["detail"],
-    )
+    with report_snapshot(db, path, cancel):
+        db.execute("CREATE TABLE report.batches AS SELECT uuid,label FROM main.batches")
+        db.execute("CREATE UNIQUE INDEX report.batch_uuid ON batches(uuid)")
+        db.execute("CREATE TABLE report.runs AS SELECT uuid,batch FROM main.runs")
+        db.execute("CREATE UNIQUE INDEX report.run_uuid ON runs(uuid)")
+        db.execute(
+            "CREATE TABLE report.cycles AS SELECT DISTINCT run_id,batch_label FROM main.cycles WHERE batch_label IS NULL"
+        )
+        db.execute("CREATE INDEX report.unbatched_run ON cycles(run_id)")
 
 
 def capture(
@@ -174,7 +136,7 @@ def capture(
                 ).fetchall()
                 if not rows:
                     break
-                records = tuple(record(row) for row in rows)
+                records = tuple(AuditRecord.from_row(*row) for row in rows)
                 kept = {r.cursor for r in associated_audit(db, scope, records)}
                 db.executemany(
                     "DELETE FROM audit_records WHERE cursor=?",
@@ -199,12 +161,9 @@ def capture(
         )
 
 
-def field_groups(
-    db: sqlite3.Connection, language: Language
-) -> tuple[list[tuple[str, Value]], list[tuple[str, Value]]]:
-    m = db.execute("SELECT * FROM meta").fetchone()
+def filters(m: sqlite3.Row, language: Language) -> list[tuple[str, Value]]:
     label = m["filter_label"]
-    left: list[tuple[str, Value]] = [
+    return [
         (
             text(
                 "customer_audit_batch" if m["scoped_segment"] else "batch_input",
@@ -224,18 +183,6 @@ def field_groups(
             else text("records_all_accounts", language),
         ),
     ]
-    right: list[tuple[str, Value]] = []
-    for name, key in (
-        ("since", "customer_audit_from"),
-        ("until", "customer_audit_before"),
-    ):
-        if m[name] is not None:
-            right.append((text(key, language), datetime.fromtimestamp(m[name])))
-    if not right:
-        right.append(
-            (text("export_period", language), text("history_all_dates", language))
-        )
-    return left, right
 
 
 def _target(entry: AuditRecord, language: Language) -> str:
@@ -508,9 +455,8 @@ def table(db: sqlite3.Connection, language: Language) -> Table:
 
     def rows() -> Iterator[AuditReportRow]:
         for row in db.execute("SELECT * FROM audit_records ORDER BY cursor DESC"):
-            entry = record(row)
+            entry = AuditRecord.from_row(*row[:12])
             op = entry.operation
-            tables, detail = details(entry, language)
             if op.action == "batch.review" and entry.outcome == "success":
                 summary = InspectionSummary.decode(row["signed_summary"])
                 signature = ReviewSignature(
@@ -526,6 +472,8 @@ def table(db: sqlite3.Connection, language: Language) -> Table:
                         tuple(summary.detail_rows(language, disclose=_business_text)),
                     ),
                 )
+            else:
+                tables, detail = details(entry, language)
             yield AuditReportRow(
                 (
                     datetime.fromisoformat(op.utc).astimezone().replace(tzinfo=None),

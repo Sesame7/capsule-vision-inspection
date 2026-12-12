@@ -24,6 +24,7 @@ from capsule_vision.communication import (
     FinsMemoryArea,
     FinsPlcError,
     FinsProtocolError,
+    FinsTcpClient,
     FinsTimeoutError,
     FinsTransportError,
     FinsUdpClient,
@@ -232,10 +233,12 @@ def test_wrong_udp_sender_is_rejected() -> None:
         assert connection.closed
 
 
-INVALID_OPERATIONS: list[Callable[[FinsUdpClient], object]] = [
+INVALID_OPERATIONS: list[Callable[[FinsUdpClient | FinsTcpClient], object]] = [
     lambda c: c.read_words(-1),
     lambda c: c.read_words(32768),
     lambda c: c.read_words(32767, 2),
+    lambda c: c.read_words(0, 0),
+    lambda c: c.read_words(0, 1000),
     lambda c: c.read_words(100, 0),
     lambda c: c.read_words(100, 1000),
     lambda c: c.read_words(True),

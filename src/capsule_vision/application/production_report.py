@@ -18,7 +18,6 @@ from .audit_report import AuditReportRequest
 from .audit_report import capture as capture_audit
 from .history import ProductionHistory
 from .identity import LocalIdentity
-from .inspection_summary import InspectionSummary
 from .report_identification import pdf_language
 from .report_scope import ReportRequest
 
@@ -57,13 +56,11 @@ def write_report(
                 if identity is None or revision is None:
                     raise ValueError("Audit export requires an authorized session")
                 capture_audit(identity, history, batch, snapshot, cancel, revision)
+            elif history is None:
+                raise ValueError("History unavailable")
             elif isinstance(batch, AlarmReportRequest):
-                if history is None:
-                    raise ValueError("History unavailable")
                 history.capture_alarm_report(batch, snapshot, cancel, revision).result()
             else:
-                if history is None:
-                    raise ValueError("History unavailable")
                 history.capture_report(
                     batch, snapshot, cancel
                 ).result()  # Export thread only.
@@ -73,31 +70,19 @@ def write_report(
             ) as db:
                 db.set_progress_handler(lambda: int(cancel.is_set()), 4096)
                 try:
+                    from .report_content import ReportData
                     from .report_pdf import write_pdf
 
+                    data = ReportData(db, pdf_language(language), cancel)
                     signature = None
-                    if (
-                        isinstance(batch, ReportRequest)
-                        and batch.scope == "batch"
-                        and identity is not None
-                    ):
+                    if data.summary is not None and identity is not None:
                         try:
-                            if identity.audit.has_batch_review(batch.batch).result():
-                                signature = identity.audit.matching_review(
-                                    InspectionSummary.read(db)
-                                ).result()
+                            audit = identity.audit
+                            if audit.has_batch_review(data.summary.batch).result():
+                                signature = audit.matching_review(data.summary).result()
                         except AuditUnavailable:
                             pass  # Ordinary Production export remains available.
-                    if signature is None:
-                        write_pdf(db, rendered, pdf_language(language), cancel)
-                    else:
-                        write_pdf(
-                            db,
-                            rendered,
-                            pdf_language(language),
-                            cancel,
-                            review=signature,
-                        )
+                    write_pdf(data, rendered, review=signature)
                 except sqlite3.OperationalError:
                     _check_cancel(cancel)
                     raise

@@ -103,17 +103,9 @@ STRINGS: dict[str, tuple[str, str]] = {
         "复核签名：________________",
         "Reviewed by: ________________",
     ),
-    "customer_batch_basis": (
-        "数量来自可归属 PLC 分组的累计结果；检测数量 = OK + NG。",
-        "Counts use cumulative attributable PLC group results; Inspected = OK + NG.",
-    ),
     "customer_accounts_missing": (
         "部分运行未记录启动账户。",
         "Some Runs have no recorded start account.",
-    ),
-    "customer_unattributed": (
-        "含未采用 PLC 分组归属的运行，其曝光次数未换算为胶囊数量。",
-        "Includes Runs without PLC group attribution; their exposures are not converted to capsule quantities.",
     ),
     "customer_errors": (
         "技术异常：{count} 次。",
@@ -121,7 +113,6 @@ STRINGS: dict[str, tuple[str, str]] = {
     ),
     "customer_select_batch": ("请选择一个批次", "Select a Batch"),
     "export_run": ("运行", "Run"),
-    "export_traditional": ("传统检测", "Traditional checks"),
     "export_period": ("检测日期", "Inspection dates"),
     "export_all": ("全部", "All"),
     "export_none": ("无符合条件的记录", "No matching records"),
@@ -644,7 +635,6 @@ STRINGS: dict[str, tuple[str, str]] = {
     "service_error": ("故障", "Error"),
     "history_all_dates": ("所有日期", "All dates"),
     "history_group": ("组", "Group"),
-    "report_search": ("按批号前缀查找", "Find by Batch ID prefix"),
     "previous_page": ("上一页", "Previous page"),
     "next_page": ("下一页", "Next page"),
     "report_no_batches": ("没有匹配的批号", "No matching Batches"),

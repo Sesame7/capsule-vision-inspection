@@ -191,12 +191,7 @@ class RecordsFilters(QWidget):
         self._previous: list[tuple[float, str] | None] = []
         self._choices = BatchChoices((), False, True, False)
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(Style.small)

@@ -17,9 +17,9 @@ from .audit_presentation import AuditDetailTable
 from .batch_records import run_totals
 from .defect_records import Category
 from .inspection_summary import HEADERS, InspectionSummary
+from .inspection_summary import Value as Value
 from .models import PilotCounters, ProductionCounters
 
-type Value = str | int | float | datetime | None
 type Row = tuple[Value, ...]
 
 
@@ -53,7 +53,6 @@ class ReportData:
         self.title = self.t("customer_" + self.scope)
         self.batch: sqlite3.Row | None = None
         self.positions = PilotCounters()
-        self.occurrences = ProductionCounters()
         self.categories: Counter[Category] = Counter()
         self.models: dict[tuple[str, str], str] = {}
         self.run_categories: dict[str, Counter[Category]] = {}
@@ -69,12 +68,13 @@ class ReportData:
         self.batch = db.execute("SELECT * FROM batch").fetchone()
         if self.batch is None:
             raise ValueError("Production Batch unavailable")
+        self.positions = PilotCounters(**json.loads(self.batch["positions"]))
         if self.scope == "batch":
             self.summary = InspectionSummary.read(db)
-        self.positions = PilotCounters(**json.loads(self.batch["positions"]))
-        self.occurrences = ProductionCounters(**json.loads(self.batch["occurrences"]))
-        if self.scope == "defects":
-            self._batch_classification()
+            return
+        # Defect snapshots must still have valid Batch counters.
+        ProductionCounters(**json.loads(self.batch["occurrences"]))
+        self._batch_classification()
         models = sorted(
             {(m, s) for source, m, s, _ in self.categories if source == "vimo"}
         )
@@ -119,11 +119,6 @@ class ReportData:
         if self.cancel.is_set():
             raise CancelledError()
 
-    def category(self, source: str, model: str, sha: str, name: str) -> tuple[str, str]:
-        if source == "vimo":
-            return self.models[model, sha], name
-        return self.t("export_traditional"), self.t("customer_" + name)
-
     def ordered_categories(self) -> list[Category]:
         return sorted(
             self.categories,
@@ -135,11 +130,14 @@ class ReportData:
         )
 
     def category_names(self) -> dict[Category, str]:
-        names = {key: self.category(*key)[1] for key in self.ordered_categories()}
+        names = {
+            key: key[3] if key[0] == "vimo" else self.t("customer_" + key[3])
+            for key in self.ordered_categories()
+        }
         frequencies = Counter(names.values())
         for key, name in names.items():
             if frequencies[name] > 1 and key[0] == "vimo":
-                names[key] = f"{name} ({self.category(*key)[0]})"
+                names[key] = f"{name} ({self.models[key[1], key[2]]})"
         # A recorded label can itself contain the suffix. Keep every identity distinct.
         used: set[str] = set()
         for key, name in names.items():
@@ -152,13 +150,25 @@ class ReportData:
         return names
 
     def field_groups(self) -> tuple[list[tuple[str, Value]], list[tuple[str, Value]]]:
-        if self.scope == "alarm":
-            return alarm_report.field_groups(self.db, self.language)
-        if self.scope == "audit":
-            return audit_report.field_groups(self.db, self.language)
+        t = self.t
+        if self.scope in ("alarm", "audit"):
+            if self.scope == "alarm":
+                filters = alarm_report.filters(self.meta, self.language)
+                period = "customer_alarm_period"
+            else:
+                filters = audit_report.filters(self.meta, self.language)
+                period = "export_period"
+            dates: list[tuple[str, Value]] = [
+                (t(key), datetime.fromtimestamp(self.meta[name]))
+                for name, key in (
+                    ("since", "customer_audit_from"),
+                    ("until", "customer_audit_before"),
+                )
+                if self.meta[name] is not None
+            ]
+            return filters, dates or [(t(period), t("history_all_dates"))]
         if self.summary is not None:
             return self.summary.field_groups(self.language)
-        t = self.t
         left: list[tuple[str, Value]] = []
         right: list[tuple[str, Value]] = []
         assert self.batch is not None
@@ -196,16 +206,13 @@ class ReportData:
             self.check()
             yield row
 
-    def tables(self) -> Iterator[Table]:
+    def table(self, categories: tuple[Category, ...] | None = None) -> Table:
         if self.scope == "alarm":
-            yield alarm_report.table(self.db, self.language)
-            return
+            return alarm_report.table(self.db, self.language, self.meta)
         if self.scope == "audit":
-            yield audit_report.table(self.db, self.language)
-        elif self.scope == "defects":
-            yield self.matrix_table()
-        else:
-            yield Table(
+            return audit_report.table(self.db, self.language)
+        if self.summary is not None:
+            return Table(
                 self.t("report_summary"),
                 tuple(self.t(key) for key in HEADERS),
                 (140, 118, 118, 110, 74, 64, 64, 74),
@@ -213,8 +220,6 @@ class ReportData:
                 numeric_columns=(4, 5, 6, 7),
                 emphasize_first=True,
             )
-
-    def matrix_table(self, categories: tuple[Category, ...] | None = None) -> Table:
         names = self.category_names()
         keys = tuple(names) if categories is None else categories
         return Table(

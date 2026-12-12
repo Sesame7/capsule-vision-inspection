@@ -4,7 +4,7 @@ from concurrent.futures import CancelledError
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QDateTime, QSize, Qt, Signal, Slot
+from PySide6.QtCore import QDateTime, QSize, Signal, Slot
 from PySide6.QtWidgets import QDialog, QFileDialog, QPushButton
 
 from capsule_vision.application import ProductionApplication
@@ -102,12 +102,7 @@ class RecordsExport(QPushButton):
         self._admitted: tuple[CustomerReport, str] | None = None
         self._icon_state: tuple[str, str] | None = None
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self.setProperty("compactAction", True)
         self.setIconSize(QSize(Style.icon, Style.icon))
         self.setMinimumHeight(Style.touch)

@@ -174,7 +174,6 @@ ENGLISH_FALLBACK_KEYS = {
     "customer_audit_from",
     "customer_audit_required",
     "customer_audit_slot",
-    "customer_batch_basis",
     "customer_batch_total",
     "customer_classification_unavailable",
     "customer_color",
@@ -186,12 +185,10 @@ ENGLISH_FALLBACK_KEYS = {
     "customer_prepared",
     "customer_reviewed",
     "customer_statistics_unavailable",
-    "customer_unattributed",
     "export_all",
     "export_category_totals",
     "export_none",
     "export_period",
-    "export_traditional",
     "pilot_unknown",
     "plc_four_cycle_hint",
     "plc_mode_four_cycle_short",
@@ -209,7 +206,6 @@ ENGLISH_FALLBACK_KEYS = {
     "report_page_total",
     "report_reference",
     "report_runs",
-    "report_search",
     "report_signature_date",
     "report_summary",
     "report_system_generated",
@@ -1440,7 +1436,7 @@ def test_new_catalogs_use_the_requested_writing_systems() -> None:
 
 def test_language_identities_and_current_catalog_coverage() -> None:
     assert get_args(Language.__value__) == LANGUAGES == tuple(EXPECTED_LANGUAGE_NAMES)
-    assert len(STRINGS) == 862
+    assert len(STRINGS) == 858
     assert LANGUAGE_NAMES == EXPECTED_LANGUAGE_NAMES
     assert set(LANGUAGE_LABELS) == set(LANGUAGES)
     assert (

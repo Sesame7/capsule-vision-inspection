@@ -3,7 +3,7 @@
 from dataclasses import replace
 from typing import cast
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Slot
 
 from capsule_vision.application import ProductionApplication
 from capsule_vision.application.alarm_records import AlarmEvent, AlarmQuery, AlarmRecord
@@ -54,12 +54,7 @@ class AlarmPage(HistoryEventTable):
         self._reading = False
         self._error = ""
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self.table.itemSelectionChanged.connect(self._details)
         self.refresh_button.clicked.connect(self.refresh)
         self.kind.activated.connect(self.refresh)

@@ -23,7 +23,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QComboBox,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -67,8 +66,8 @@ from capsule_vision.inspection.production.capsule import (
 from capsule_vision.localization.catalog import CAPSULE_REASON_KEYS, text
 from capsule_vision.localization.languages import Language
 
-from .direction import LTR, file_dialog_options, technical_run
-from .image_tools import ImageToolbar, navigation_image_icon
+from .direction import LTR, technical_run
+from .image_tools import ImageToolbar, choose_reference_image, navigation_image_icon
 from .roi_canvas import RoiCanvas
 from .style import Style, camera_icon, theme_colors
 
@@ -1056,17 +1055,8 @@ class RecipeTuning(QWidget):
     def import_image(self) -> None:
         if self.busy or self._close is not None:
             return
-        caption = text("vision_import", self.language)
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            caption,
-            "",
-            f"{caption} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)",
-            "",
-            file_dialog_options(self),
-        )
-        if path:
-            self.load_image(Path(path))
+        if path := choose_reference_image(self, self.language):
+            self.load_image(path)
 
     def load_image(self, path: Path) -> None:
         camera = self.camera.camera_id

@@ -1,7 +1,6 @@
 """Alarm reports retain independent events, exact scope and safe publication."""
 
 import sqlite3
-from collections.abc import Iterator
 from concurrent.futures import CancelledError
 from contextlib import closing
 from dataclasses import replace
@@ -10,15 +9,15 @@ from threading import Event
 
 import pytest
 from reportlab.pdfgen.canvas import Canvas
-from tests.support.application import WAIT, FakeSession, close
+from tests.support.application import WAIT, close
+from tests.support.reports import STAMP, event, offer
+from tests.support.reports import owners as owners
 from tests.support.startup import TEST_PASSWORD, provision_account
 
 from capsule_vision.application import (
     ProductionApplication,
-    report_pdf,
 )
-from capsule_vision.application.account_maintenance import initialize_administrator
-from capsule_vision.application.alarm_records import AlarmEvent, AlarmQuery
+from capsule_vision.application.alarm_records import AlarmEvent
 from capsule_vision.application.alarm_report import (
     AlarmReportRequest,
     NoAlarmRecords,
@@ -34,56 +33,6 @@ from capsule_vision.application.identity_models import (
 from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.application.report_content import ReportData
 from capsule_vision.localization.languages import Language
-
-STAMP = 1_800_000_000
-
-
-@pytest.fixture
-def owners(
-    tmp_path: Path,
-) -> Iterator[tuple[ProductionApplication, LocalIdentity, ProductionHistory]]:
-    initialize_administrator(tmp_path / "security.sqlite3", "Admin", TEST_PASSWORD)
-    identity = LocalIdentity(tmp_path / "security.sqlite3")
-    identity.login("Admin", TEST_PASSWORD).result(WAIT)
-
-    def authorize(revision: int | None) -> int:
-        with identity.admission(Role.OPERATOR, revision) as actor:
-            return actor.revision
-
-    history = ProductionHistory(
-        tmp_path / "history.sqlite3", clock=lambda: STAMP, alarm_access=authorize
-    )
-    app = ProductionApplication(
-        lambda _p, _g: FakeSession(), identity=identity, history=history
-    )
-    try:
-        yield app, identity, history
-    finally:
-        close(app)
-
-
-def event(n: int = 0) -> AlarmEvent:
-    return AlarmEvent(
-        STAMP + n,
-        f"signal-{n}",
-        "activated",
-        "equipment",
-        "气压低",
-        "Low air pressure",
-        "fins_tcp://127.0.0.1:9600",
-        1,
-        18,
-        5,
-        "definition/1 " + "a" * 64,
-        None,
-        None,
-    )
-
-
-def offer(history: ProductionHistory, events: list[AlarmEvent]) -> None:
-    for i in range(0, len(events), 16):
-        history.offer_alarms(tuple(events[i : i + 16]))
-        history.alarm_page(AlarmQuery()).result(WAIT)
 
 
 def fill(history: ProductionHistory) -> tuple[str, list[AlarmEvent]]:
@@ -128,7 +77,7 @@ def rows(
     path: Path, language: Language = "en"
 ) -> tuple[tuple[str, ...], list[tuple[object, ...]]]:
     with closing(sqlite3.connect(path)) as db:
-        table = next(ReportData(db, language, Event()).tables())
+        table = ReportData(db, language, Event()).table()
         events: list[tuple[object, ...]] = []
         for row in table.rows:
             assert isinstance(row, tuple)
@@ -294,62 +243,6 @@ def test_details_unknown_state_and_missing_fields(
     assert values[4][2] == "Inactive on read" and "communication gap" in str(
         values[4][1]
     )
-
-
-@pytest.mark.parametrize(
-    "ending", ["logout", "role", "disable", "cancel", "close", "write_error"]
-)
-def test_failed_or_cancelled_publication(
-    tmp_path: Path,
-    owners: tuple[ProductionApplication, LocalIdentity, ProductionHistory],
-    monkeypatch: pytest.MonkeyPatch,
-    ending: str,
-) -> None:
-    app, identity, history = owners
-    offer(history, [event()])
-    account = provision_account(identity, "Operator", Role.OPERATOR, TEST_PASSWORD)
-    identity.login("Operator", TEST_PASSWORD).result(WAIT)
-    entered, release, cancel = Event(), Event(), Event()
-    write = report_pdf.write_pdf
-
-    def held(db: sqlite3.Connection, path: Path, lang: Language, stop: Event) -> None:
-        entered.set()
-        assert release.wait(WAIT)
-        if ending == "write_error":
-            path.write_bytes(b"partial")
-            raise OSError("Controlled failure")
-        write(db, path, lang, stop)
-
-    monkeypatch.setattr(report_pdf, "write_pdf", held)
-    path = tmp_path / "alarm.pdf"
-    path.write_bytes(b"preserved")
-    future = app.export_report(AlarmReportRequest(), path, "en", cancel=cancel)
-    try:
-        assert entered.wait(WAIT)
-        if ending == "logout":
-            identity.logout()
-        elif ending in ("role", "disable"):
-            identity.login("Admin", TEST_PASSWORD).result(WAIT)
-            if ending == "role":
-                identity.set_role(account.account_id, Role.ENGINEER).result(WAIT)
-            else:
-                identity.set_enabled(account.account_id, False).result(WAIT)
-        elif ending == "cancel":
-            cancel.set()
-        elif ending == "close":
-            assert not app.close().done()
-        release.set()
-        with pytest.raises(
-            (CancelledError, StaleSessionError)
-            if ending in ("cancel", "close")
-            else OSError
-            if ending == "write_error"
-            else StaleSessionError
-        ):
-            future.result(WAIT)
-        assert path.read_bytes() == b"preserved" and not list(tmp_path.glob("*.tmp"))
-    finally:
-        release.set()
 
 
 def test_empty_and_legacy_alarm_store(

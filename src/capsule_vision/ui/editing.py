@@ -5,7 +5,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from threading import Thread
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from capsule_vision.application import ApplicationState, PreparedConfiguration
 from capsule_vision.application.application import RecipeSelection
@@ -61,12 +61,7 @@ class EditingCoordinator(QObject):
         self._after_idle: Callable[[], None] | None = None
         self._process_completion: Callable[[BaseException | None], None] | None = None
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._delivered, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._delivered)
         self._monitor = QTimer(self)
         self._monitor.setInterval(20)
         self._monitor.timeout.connect(self._finish)

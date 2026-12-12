@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (
 from tests.support.application import WAIT, close
 from tests.support.business import mixed_result
 from tests.support.qt import close_window, ensure_test_fonts, until
+from tests.support.reports import event, offer
 from tests.support.startup import authenticated_startup, saved_data
-from tests.unit.test_alarm_report import event, offer
 from tests.unit.test_durable_batches import RECIPE
 
 from capsule_vision.application.alarm_records import AlarmEvent

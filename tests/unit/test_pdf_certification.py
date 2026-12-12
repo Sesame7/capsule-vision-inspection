@@ -36,10 +36,9 @@ from tests.support.pdf_certificates import (
     memory_store,
 )
 from tests.support.qt import until
-from tests.support.reports import pdf_text
+from tests.support.reports import event, offer, pdf_text
+from tests.support.reports import owners as owners
 from tests.support.startup import TEST_PASSWORD
-from tests.unit.test_alarm_report import event, offer
-from tests.unit.test_alarm_report import owners as owners
 from tests.unit.test_electronic_review import Owners, name_admin, settled
 
 from capsule_vision.application import _windows_signing as windows

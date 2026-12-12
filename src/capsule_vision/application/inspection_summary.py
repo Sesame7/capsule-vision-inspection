@@ -5,7 +5,6 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from hashlib import sha256
 from typing import TYPE_CHECKING
 
 from capsule_vision.localization.catalog import text
@@ -101,22 +100,11 @@ class InspectionSummary:
         fields = json.loads(content)
         if fields.pop("version") != 1:
             raise ValueError("Unsupported signed summary encoding")
-        runs = tuple(
-            SummaryRun(
-                **(
-                    r
-                    | {
-                        "counts": tuple(r["counts"])
-                        if r["counts"] is not None
-                        else None
-                    }
-                )
-            )
-            for r in fields.pop("runs")
-        )
-        if fields["counts"] is not None:
-            fields["counts"] = tuple(fields["counts"])
-        result = cls(**fields, runs=runs)
+        runs = fields.pop("runs")
+        for row in (fields, *runs):
+            if row["counts"] is not None:
+                row["counts"] = tuple(row["counts"])
+        result = cls(**fields, runs=tuple(SummaryRun(**row) for row in runs))
         if not result.reviewable or result.encode() != content:
             raise ValueError("Invalid signed Batch summary")
         return result
@@ -303,7 +291,3 @@ class SignedSummary:
     summary: InspectionSummary
     signature: ReviewSignature
     digest: str
-
-
-def content_digest(content: bytes) -> str:
-    return sha256(content).hexdigest()

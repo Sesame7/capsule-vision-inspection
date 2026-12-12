@@ -17,6 +17,7 @@ from capsule_vision.localization.record_text import readable_value, record_reaso
 
 from .alarm_records import AlarmQuery
 from .records_query import RecordsScope
+from .report_scope import report_snapshot
 
 if TYPE_CHECKING:
     from .report_content import Row, Table, Value
@@ -60,59 +61,45 @@ def capture(
     if not available:
         raise NoAlarmRecords()
     clauses, args = request.query().conditions(now - 30 * 86400)
-    db.execute("ATTACH DATABASE ? AS report", (str(path),))
-    try:
-        with db:
-            db.execute("BEGIN")
-            db.set_progress_handler(lambda: int(cancel.is_set()), 4096)
-            db.execute(
-                "CREATE TABLE report.alarm_records AS SELECT "
-                "id,observed,state,zh,en,source,batch_id,batch_label,detail "
-                "FROM main.alarm_events WHERE " + " AND ".join(clauses),
-                args,
-            )
-            if not db.execute("SELECT 1 FROM report.alarm_records LIMIT 1").fetchone():
-                raise NoAlarmRecords()
-            scope = request.filters
-            selected = db.execute(
-                "SELECT label FROM main.batches WHERE uuid=?", (scope.batch,)
+    with report_snapshot(db, path, cancel):
+        db.execute(
+            "CREATE TABLE report.alarm_records AS SELECT "
+            "id,observed,state,zh,en,source,batch_id,batch_label,detail "
+            "FROM main.alarm_events WHERE " + " AND ".join(clauses),
+            args,
+        )
+        if not db.execute("SELECT 1 FROM report.alarm_records LIMIT 1").fetchone():
+            raise NoAlarmRecords()
+        scope = request.filters
+        selected = db.execute(
+            "SELECT label FROM main.batches WHERE uuid=?", (scope.batch,)
+        ).fetchone()
+        # A historical event retains its own label even if Batch review is unavailable.
+        label = selected[0] if selected else None
+        if scope.batch is not None and label is None:
+            row = db.execute(
+                "SELECT batch_label FROM report.alarm_records "
+                "WHERE batch_label IS NOT NULL ORDER BY observed DESC,id DESC LIMIT 1"
             ).fetchone()
-            # A historical event retains its own label even if Batch review is unavailable.
-            label = selected[0] if selected else None
-            if scope.batch is not None and label is None:
-                row = db.execute(
-                    "SELECT batch_label FROM report.alarm_records "
-                    "WHERE batch_label IS NOT NULL ORDER BY observed DESC,id DESC LIMIT 1"
-                ).fetchone()
-                label = row[0] if row else None
-            db.execute(
-                """CREATE TABLE report.meta AS SELECT 'alarm' AS scope,
-                ? AS observed,? AS since,? AS until,? AS filter_label,? AS unbatched,
-                ? AS scoped_segment,? AS category""",
-                (
-                    now,
-                    scope.since,
-                    scope.until,
-                    label,
-                    scope.unbatched,
-                    scope.batch is not None,
-                    request.category,
-                ),
-            )
-    except sqlite3.OperationalError:
-        if cancel.is_set():
-            raise CancelledError() from None
-        raise
-    finally:
-        db.set_progress_handler(None, 0)
-        db.execute("DETACH DATABASE report")
+            label = row[0] if row else None
+        db.execute(
+            """CREATE TABLE report.meta AS SELECT 'alarm' AS scope,
+            ? AS observed,? AS since,? AS until,? AS filter_label,? AS unbatched,
+            ? AS scoped_segment,? AS category""",
+            (
+                now,
+                scope.since,
+                scope.until,
+                label,
+                scope.unbatched,
+                scope.batch is not None,
+                request.category,
+            ),
+        )
 
 
-def field_groups(
-    db: sqlite3.Connection, language: Language
-) -> tuple[list[tuple[str, Value]], list[tuple[str, Value]]]:
-    m = db.execute("SELECT * FROM meta").fetchone()
-    left: list[tuple[str, Value]] = [
+def filters(m: sqlite3.Row, language: Language) -> list[tuple[str, Value]]:
+    return [
         (
             text("batch_input", language),
             m["filter_label"]
@@ -133,32 +120,6 @@ def field_groups(
             ),
         ),
     ]
-    right: list[tuple[str, Value]] = [
-        (text(key, language), datetime.fromtimestamp(m[name]))
-        for name, key in (
-            ("since", "customer_audit_from"),
-            ("until", "customer_audit_before"),
-        )
-        if m[name] is not None
-    ]
-    return left, right or [
-        (text("customer_alarm_period", language), text("history_all_dates", language))
-    ]
-
-
-def includes_batch(db: sqlite3.Connection) -> bool:
-    m = db.execute("SELECT * FROM meta").fetchone()
-    return (
-        not (m["scoped_segment"] or m["unbatched"])
-        and db.execute(
-            "SELECT 1 FROM alarm_records WHERE batch_id IS NOT NULL LIMIT 1"
-        ).fetchone()
-        is not None
-    )
-
-
-def widths(db: sqlite3.Connection) -> tuple[int, ...]:
-    return (24, 43, 25, 14, 26) if includes_batch(db) else (24, 47, 28, 15)
 
 
 def _business_text(value: str) -> str:
@@ -193,10 +154,16 @@ def details(value: str, name: str, language: Language) -> str:
     return reason if reason != name else ""
 
 
-def table(db: sqlite3.Connection, language: Language) -> Table:
+def table(db: sqlite3.Connection, language: Language, meta: sqlite3.Row) -> Table:
     from .report_content import Table
 
-    batch = includes_batch(db)
+    batch = (
+        not (meta["scoped_segment"] or meta["unbatched"])
+        and db.execute(
+            "SELECT 1 FROM alarm_records WHERE batch_id IS NOT NULL LIMIT 1"
+        ).fetchone()
+        is not None
+    )
 
     def rows() -> Iterator[Row]:
         for row in db.execute(
@@ -241,6 +208,6 @@ def table(db: sqlite3.Connection, language: Language) -> Table:
             for k in (*keys, "batch_input")
             if batch or k != "batch_input"
         ),
-        widths(db),
+        (24, 43, 25, 14, 26) if batch else (24, 47, 28, 15),
         rows(),
     )

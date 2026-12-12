@@ -4,7 +4,7 @@ from concurrent.futures import Future
 from threading import Thread, get_ident
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Slot
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Slot
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication
 from tests.support.qt import until
@@ -26,9 +26,7 @@ def test_background_completion_delivers_original_value_or_error_on_gui_thread(
     assert qapp.thread() is not None
     receiver = Receiver()
     delivery = FutureDelivery()
-    delivery.emitter.completed.connect(
-        receiver.completed, Qt.ConnectionType.QueuedConnection
-    )
+    delivery.connect(receiver, receiver.completed)
     future: Future[object] = Future()
     value, error = object(), ValueError("original failure")
     delivery.watch("inspection", future)

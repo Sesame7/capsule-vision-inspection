@@ -5,9 +5,8 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 from tests.integration.test_history_report import choose_file
 from tests.support.qt import close_window, until
-from tests.support.reports import pdf_text
+from tests.support.reports import event, offer, pdf_text
 from tests.support.startup import authenticated_startup, saved_data
-from tests.unit.test_alarm_report import event, offer
 
 from capsule_vision.application.alarm_report import AlarmReportRequest
 from capsule_vision.application.records_query import RecordsScope

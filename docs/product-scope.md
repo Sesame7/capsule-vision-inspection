@@ -2,27 +2,20 @@
 
 ## Boundaries
 
-Capsule Vision Inspection covers local vision inspection, engineering setup
-and production evidence on one Windows IPC. One IPC supports 30 or 36 channels.
-A 72-channel machine uses two independent 36-channel IPCs. Mechanical control,
-safety interlocks, reject actuation and synchronization between IPCs belong to
-the equipment. Basler is the production source. Folder Replay supports
-engineering and testing.
+One Windows IPC handles local inspection, setup and production evidence for 30
+or 36 channels. A 72-channel machine uses two independent 36-channel IPCs.
+Equipment owns motion, safety interlocks, reject actuation and IPC synchronization.
 
-The intended hardware workflow inspects a capsule rotating in place across four
-triggers. Its upper and lower images are simultaneous optical views. Stable
-physical identity, lighting, detection accuracy and the PLC’s consumption of
-results require equipment validation. Per-Cycle and single-Cycle reporting
-remain supported. Changing to once-per-group inspection would require measured
-detection and timing evidence. [Inspection](architecture.md#inspection-and-results) · [PLC attribution](communication.md#plc-group-reporting)
+Production uses Basler. Folder Replay supports engineering and testing. The
+intended machine rotates each capsule in place across four triggers with
+simultaneous upper and lower views. Validate identity, lighting, detection and
+PLC consumption on equipment. Changing to one inspection per group requires
+detection and timing evidence. [Inspection](architecture.md#inspection-and-results) · [Reporting modes](communication.md#plc-group-reporting)
 
-Keep the five workspaces, local multilingual operation, engineering access to
-Models and reference images, manual reports and portable review. Web observation
-is read-only on a trusted LAN. Remote production control, arbitrary per-Recipe
-PLC address programming, alarm acknowledgment or notification systems, guaranteed
-image indexing and general migration of obsolete development schemas are outside
-the product boundary. The capsule 3D study remains available for research.
-[Research handoff and recovery](studies/capsule-3d-handoff.md)
+The LAN observer is read-only. Remote control, arbitrary per-Recipe PLC addresses,
+alarm acknowledgment and notifications, guaranteed image indexing and general
+migration of obsolete schemas are outside scope.
+[Capsule 3D research handoff and recovery](studies/capsule-3d-handoff.md)
 
 ## Open decisions
 

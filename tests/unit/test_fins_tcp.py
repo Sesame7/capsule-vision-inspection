@@ -16,6 +16,7 @@ from time import perf_counter
 from typing import cast
 
 import pytest
+from tests.unit.test_fins import INVALID_OPERATIONS
 
 from capsule_vision.communication import (
     FinsAddress,
@@ -293,37 +294,6 @@ def test_socket_connection_is_not_negotiation_and_has_bounded_timeout() -> None:
         assert isinstance(caught.value.__cause__, TimeoutError)
         assert perf_counter() - started < 1
         assert requests == [AUTO_NODE]
-
-
-INVALID_OPERATIONS: list[Callable[[FinsTcpClient], object]] = [
-    lambda c: c.read_words(-1),
-    lambda c: c.read_words(32768),
-    lambda c: c.read_words(32767, 2),
-    lambda c: c.read_words(0, 0),
-    lambda c: c.read_words(0, 1000),
-    lambda c: c.read_words(True),
-    lambda c: c.read_words(cast(int, 1.5)),
-    lambda c: c.write_words(100, ()),
-    lambda c: c.write_words(100, (65536,)),
-    lambda c: c.write_words(100, (-1,)),
-    lambda c: c.write_words(100, (True,)),
-    lambda c: c.write_words(100, (cast(int, "1234"),)),
-    lambda c: c.write_words(100, [0] * 998),
-    lambda c: c.write_words(32767, (1, 2)),
-    lambda c: c.read_words(-1, area=FinsMemoryArea.W),
-    lambda c: c.read_words(512, area=FinsMemoryArea.W),
-    lambda c: c.read_words(511, 2, area=FinsMemoryArea.W),
-    lambda c: c.read_words(0, 0, area=FinsMemoryArea.W),
-    lambda c: c.read_words(0, 1000, area=FinsMemoryArea.W),
-    lambda c: c.read_words(True, area=FinsMemoryArea.W),
-    lambda c: c.write_words(50, (), area=FinsMemoryArea.W),
-    lambda c: c.write_words(50, (65536,), area=FinsMemoryArea.W),
-    lambda c: c.write_words(50, (True,), area=FinsMemoryArea.W),
-    lambda c: c.write_words(511, (1, 2), area=FinsMemoryArea.W),
-    lambda c: c.write_words(0, [0] * 998, area=FinsMemoryArea.W),
-    lambda c: c.read_words(0, area=cast(FinsMemoryArea, 0xB1)),
-    lambda c: c.write_words(0, (1,), area=cast(FinsMemoryArea, "W")),
-]
 
 
 def test_invalid_operations_before_memory_io_then_connection_stays_usable() -> None:

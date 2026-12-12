@@ -5,7 +5,7 @@ from html import escape
 from threading import Event
 from typing import cast
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Slot
 
 from capsule_vision.application.audit import (
     REVISION_ARTIFACTS,
@@ -80,12 +80,7 @@ class AuditPage(HistoryEventTable):
         self._reading = False
         self._read_error = ""
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self.kind.hide()
         self.accounts = AuditAccounts(identity)
         self.filter_bar.insertWidget(0, self.accounts)

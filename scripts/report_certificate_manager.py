@@ -42,10 +42,7 @@ class Manager(QDialog):
         self.worker, self.settings = worker, settings
         self.language: Locale = language
         self.delivery = FutureDelivery()
-        self.delivery.emitter.completed.connect(
-            self.completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(self.delivery.detach, Qt.ConnectionType.DirectConnection)
+        self.delivery.connect(self, self.completed)
         self.busy = False
         self.request: enrollment.DeviceRequest | None = None
         self.package: enrollment.Package | None = None

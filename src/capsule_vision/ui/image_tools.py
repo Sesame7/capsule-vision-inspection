@@ -1,10 +1,29 @@
 """Shared Vision/Recipe image tools; whole-group wrapping and DPR-aware icons."""
 
+from pathlib import Path
+
 from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QResizeEvent
-from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
+from PySide6.QtWidgets import QFileDialog, QGridLayout, QSizePolicy, QWidget
 
-from .style import Style, camera_icon, shell_icon
+from capsule_vision.localization.catalog import text
+from capsule_vision.localization.languages import Language
+
+from .direction import file_dialog_options
+from .style import Style, add_tool_pixmap, camera_icon, shell_icon
+
+
+def choose_reference_image(parent: QWidget, language: Language) -> Path | None:
+    caption = text("vision_import", language)
+    path, _ = QFileDialog.getOpenFileName(
+        parent,
+        caption,
+        "",
+        f"{caption} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)",
+        "",
+        file_dialog_options(parent),
+    )
+    return Path(path) if path else None
 
 
 def navigation_image_icon(widget: QWidget, tool: str, color: str) -> QIcon:
@@ -20,189 +39,179 @@ def image_icon(tool: str, color: str = Style.primary) -> QIcon:
     if tool == "folder":
         return shell_icon("folder", color)
     icon = QIcon()
-    for checked in (False, True):
-        for dpr in (1.0, 1.25, 1.5, 2.0):
-            pixmap = QPixmap(round(24 * dpr), round(24 * dpr))
-            pixmap.setDevicePixelRatio(dpr)
-            pixmap.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(pixmap)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(QPen(QColor(color), 1.6))
-            if tool == "file_import":
-                painter.drawPolyline(
-                    [
-                        QPoint(8, 3),
-                        QPoint(16, 3),
-                        QPoint(21, 8),
-                        QPoint(21, 21),
-                        QPoint(8, 21),
-                    ]
-                )
-                painter.drawPolyline([QPoint(16, 3), QPoint(16, 8), QPoint(21, 8)])
-                painter.drawLine(2, 13, 14, 13)
-                painter.drawPolyline([QPoint(10, 9), QPoint(14, 13), QPoint(10, 17)])
-            elif tool == "export":
-                painter.drawPolyline(
-                    [QPoint(4, 14), QPoint(4, 20), QPoint(20, 20), QPoint(20, 14)]
-                )
-                painter.drawLine(12, 15, 12, 3)
-                painter.drawPolyline([QPoint(7, 8), QPoint(12, 3), QPoint(17, 8)])
-            elif tool == "accelerate":
-                painter.drawPolyline(
-                    [
-                        QPoint(14, 2),
-                        QPoint(5, 13),
-                        QPoint(11, 13),
-                        QPoint(9, 22),
-                        QPoint(20, 10),
-                        QPoint(14, 10),
-                        QPoint(14, 2),
-                    ]
-                )
-            elif tool == "open_folder":
-                painter.drawPolyline(
-                    [QPoint(3, 9), QPoint(3, 20), QPoint(20, 20), QPoint(20, 14)]
-                )
-                painter.drawPolyline(
-                    [QPoint(3, 9), QPoint(3, 5), QPoint(9, 5), QPoint(12, 8)]
-                )
-                painter.drawLine(12, 13, 21, 4)
-                painter.drawLine(15, 4, 21, 4)
-                painter.drawLine(21, 4, 21, 10)
-            elif tool == "calendar":
-                painter.drawRoundedRect(3, 5, 18, 16, 2, 2)
-                painter.drawLine(3, 10, 21, 10)
-                painter.drawLine(8, 3, 8, 7)
-                painter.drawLine(16, 3, 16, 7)
-                for x in (8, 13, 18):
-                    painter.drawPoint(x, 14)
-                    painter.drawPoint(x, 18)
-            elif tool == "refresh":
-                painter.drawArc(5, 5, 14, 14, 40 * 16, 290 * 16)
-                painter.drawLine(19, 4, 19, 10)
-                painter.drawLine(19, 10, 13, 10)
-            elif tool == "discover":
-                painter.drawEllipse(3, 3, 12, 12)
-                painter.drawLine(14, 14, 21, 21)
-            elif tool in ("connect", "disconnect"):
-                painter.drawLine(8, 3, 8, 8)
-                painter.drawLine(16, 3, 16, 8)
-                painter.drawRect(6, 8, 12, 6)
-                painter.drawLine(12, 14, 12, 21)
-                if tool == "disconnect":
-                    painter.drawLine(3, 21, 21, 3)
-            elif tool == "cancel":
-                painter.drawLine(5, 5, 19, 19)
-                painter.drawLine(19, 5, 5, 19)
-            elif tool == "runtime":
-                painter.drawRect(3, 4, 18, 13)
-                painter.drawLine(9, 20, 15, 20)
-                painter.drawLine(12, 17, 12, 20)
-                painter.drawLine(9, 7, 16, 11)
-                painter.drawLine(16, 11, 9, 14)
-                painter.drawLine(9, 14, 9, 7)
-            elif tool == "loop":
-                painter.drawLine(4, 7, 20, 7)
-                painter.drawLine(20, 7, 16, 3)
-                painter.drawLine(20, 7, 16, 11)
-                painter.drawLine(20, 17, 4, 17)
-                painter.drawLine(4, 17, 8, 13)
-                painter.drawLine(4, 17, 8, 21)
-            elif tool == "apply":
-                painter.drawLine(4, 12, 9, 17)
-                painter.drawLine(9, 17, 20, 6)
-            elif tool == "sample":
-                painter.drawPolyline(
-                    [
-                        QPoint(4, 20),
-                        QPoint(5, 15),
-                        QPoint(15, 5),
-                        QPoint(19, 9),
-                        QPoint(9, 19),
-                        QPoint(4, 20),
-                    ]
-                )
-                painter.drawLine(12, 4, 20, 12)
-                painter.drawLine(16, 5, 19, 2)
-                painter.drawLine(19, 2, 22, 5)
-                painter.drawLine(22, 5, 19, 8)
-            elif tool == "write":
-                painter.drawPolyline(
-                    [
-                        QPoint(4, 20),
-                        QPoint(5, 15),
-                        QPoint(17, 3),
-                        QPoint(21, 7),
-                        QPoint(9, 19),
-                        QPoint(4, 20),
-                    ]
-                )
-                painter.drawLine(14, 6, 18, 10)
-            elif tool == "save":
-                painter.drawPolyline(
-                    [
-                        QPoint(4, 3),
-                        QPoint(17, 3),
-                        QPoint(21, 7),
-                        QPoint(21, 21),
-                        QPoint(3, 21),
-                        QPoint(3, 3),
-                        QPoint(4, 3),
-                    ]
-                )
-                painter.drawRect(7, 3, 9, 6)
-                painter.drawRect(7, 14, 10, 7)
-            elif tool == "common":
-                painter.drawRect(3, 3, 12, 12)
-                painter.drawRect(8, 8, 12, 12)
-            elif tool == "distribute":
-                for x, height in ((3, 12), (10, 8), (17, 12)):
-                    painter.drawRect(x, (24 - height) // 2, 4, height)
-                painter.drawLine(3, 21, 21, 21)
-                painter.drawLine(3, 19, 3, 23)
-                painter.drawLine(21, 19, 21, 23)
-            elif tool == "sort":
-                for y, width in ((6, 5), (12, 8), (18, 11)):
-                    painter.drawLine(3, y, 3 + width, y)
-                painter.drawLine(18, 18, 18, 5)
-                painter.drawPolyline([QPoint(15, 8), QPoint(18, 5), QPoint(21, 8)])
-            elif tool in ("previous", "next"):
-                x, dx = (15, -7) if tool == "previous" else (9, 7)
-                painter.drawLine(x, 5, x + dx, 12)
-                painter.drawLine(x + dx, 12, x, 19)
-            elif tool in ("minus", "plus"):
-                painter.drawLine(6, 12, 18, 12)
-                if tool == "plus":
-                    painter.drawLine(12, 6, 12, 18)
-            elif tool == "copy":
-                painter.drawRect(4, 3, 12, 14)
-                painter.drawRect(8, 7, 12, 14)
-            elif tool == "delete":
-                painter.drawLine(4, 6, 20, 6)
-                painter.drawRect(8, 3, 8, 3)
-                painter.drawRect(6, 6, 12, 15)
-                painter.drawLine(10, 10, 10, 17)
-                painter.drawLine(14, 10, 14, 17)
-            else:
-                for x, y, dx, dy in (
-                    (4, 4, 1, 1),
-                    (20, 4, -1, 1),
-                    (4, 20, 1, -1),
-                    (20, 20, -1, -1),
-                ):
-                    painter.drawLine(x, y, x + dx * 5, y)
-                    painter.drawLine(x, y, x, y + dy * 5)
-            painter.end()
-            state = QIcon.State.On if checked else QIcon.State.Off
-            icon.addPixmap(pixmap, QIcon.Mode.Normal, state)
-            dimmed = QPixmap(pixmap.size())
-            dimmed.setDevicePixelRatio(dpr)
-            dimmed.fill(Qt.GlobalColor.transparent)
-            muted = QPainter(dimmed)
-            muted.setOpacity(0.35)
-            muted.drawPixmap(0, 0, pixmap)
-            muted.end()
-            icon.addPixmap(dimmed, QIcon.Mode.Disabled, state)
+    for dpr in (1.0, 1.25, 1.5, 2.0):
+        pixmap = QPixmap(round(24 * dpr), round(24 * dpr))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(color), 1.6))
+        if tool == "file_import":
+            painter.drawPolyline(
+                [
+                    QPoint(8, 3),
+                    QPoint(16, 3),
+                    QPoint(21, 8),
+                    QPoint(21, 21),
+                    QPoint(8, 21),
+                ]
+            )
+            painter.drawPolyline([QPoint(16, 3), QPoint(16, 8), QPoint(21, 8)])
+            painter.drawLine(2, 13, 14, 13)
+            painter.drawPolyline([QPoint(10, 9), QPoint(14, 13), QPoint(10, 17)])
+        elif tool == "export":
+            painter.drawPolyline(
+                [QPoint(4, 14), QPoint(4, 20), QPoint(20, 20), QPoint(20, 14)]
+            )
+            painter.drawLine(12, 15, 12, 3)
+            painter.drawPolyline([QPoint(7, 8), QPoint(12, 3), QPoint(17, 8)])
+        elif tool == "accelerate":
+            painter.drawPolyline(
+                [
+                    QPoint(14, 2),
+                    QPoint(5, 13),
+                    QPoint(11, 13),
+                    QPoint(9, 22),
+                    QPoint(20, 10),
+                    QPoint(14, 10),
+                    QPoint(14, 2),
+                ]
+            )
+        elif tool == "open_folder":
+            painter.drawPolyline(
+                [QPoint(3, 9), QPoint(3, 20), QPoint(20, 20), QPoint(20, 14)]
+            )
+            painter.drawPolyline(
+                [QPoint(3, 9), QPoint(3, 5), QPoint(9, 5), QPoint(12, 8)]
+            )
+            painter.drawLine(12, 13, 21, 4)
+            painter.drawLine(15, 4, 21, 4)
+            painter.drawLine(21, 4, 21, 10)
+        elif tool == "calendar":
+            painter.drawRoundedRect(3, 5, 18, 16, 2, 2)
+            painter.drawLine(3, 10, 21, 10)
+            painter.drawLine(8, 3, 8, 7)
+            painter.drawLine(16, 3, 16, 7)
+            for x in (8, 13, 18):
+                painter.drawPoint(x, 14)
+                painter.drawPoint(x, 18)
+        elif tool == "refresh":
+            painter.drawArc(5, 5, 14, 14, 40 * 16, 290 * 16)
+            painter.drawLine(19, 4, 19, 10)
+            painter.drawLine(19, 10, 13, 10)
+        elif tool == "discover":
+            painter.drawEllipse(3, 3, 12, 12)
+            painter.drawLine(14, 14, 21, 21)
+        elif tool in ("connect", "disconnect"):
+            painter.drawLine(8, 3, 8, 8)
+            painter.drawLine(16, 3, 16, 8)
+            painter.drawRect(6, 8, 12, 6)
+            painter.drawLine(12, 14, 12, 21)
+            if tool == "disconnect":
+                painter.drawLine(3, 21, 21, 3)
+        elif tool == "cancel":
+            painter.drawLine(5, 5, 19, 19)
+            painter.drawLine(19, 5, 5, 19)
+        elif tool == "runtime":
+            painter.drawRect(3, 4, 18, 13)
+            painter.drawLine(9, 20, 15, 20)
+            painter.drawLine(12, 17, 12, 20)
+            painter.drawLine(9, 7, 16, 11)
+            painter.drawLine(16, 11, 9, 14)
+            painter.drawLine(9, 14, 9, 7)
+        elif tool == "loop":
+            painter.drawLine(4, 7, 20, 7)
+            painter.drawLine(20, 7, 16, 3)
+            painter.drawLine(20, 7, 16, 11)
+            painter.drawLine(20, 17, 4, 17)
+            painter.drawLine(4, 17, 8, 13)
+            painter.drawLine(4, 17, 8, 21)
+        elif tool == "apply":
+            painter.drawLine(4, 12, 9, 17)
+            painter.drawLine(9, 17, 20, 6)
+        elif tool == "sample":
+            painter.drawPolyline(
+                [
+                    QPoint(4, 20),
+                    QPoint(5, 15),
+                    QPoint(15, 5),
+                    QPoint(19, 9),
+                    QPoint(9, 19),
+                    QPoint(4, 20),
+                ]
+            )
+            painter.drawLine(12, 4, 20, 12)
+            painter.drawLine(16, 5, 19, 2)
+            painter.drawLine(19, 2, 22, 5)
+            painter.drawLine(22, 5, 19, 8)
+        elif tool == "write":
+            painter.drawPolyline(
+                [
+                    QPoint(4, 20),
+                    QPoint(5, 15),
+                    QPoint(17, 3),
+                    QPoint(21, 7),
+                    QPoint(9, 19),
+                    QPoint(4, 20),
+                ]
+            )
+            painter.drawLine(14, 6, 18, 10)
+        elif tool == "save":
+            painter.drawPolyline(
+                [
+                    QPoint(4, 3),
+                    QPoint(17, 3),
+                    QPoint(21, 7),
+                    QPoint(21, 21),
+                    QPoint(3, 21),
+                    QPoint(3, 3),
+                    QPoint(4, 3),
+                ]
+            )
+            painter.drawRect(7, 3, 9, 6)
+            painter.drawRect(7, 14, 10, 7)
+        elif tool == "common":
+            painter.drawRect(3, 3, 12, 12)
+            painter.drawRect(8, 8, 12, 12)
+        elif tool == "distribute":
+            for x, height in ((3, 12), (10, 8), (17, 12)):
+                painter.drawRect(x, (24 - height) // 2, 4, height)
+            painter.drawLine(3, 21, 21, 21)
+            painter.drawLine(3, 19, 3, 23)
+            painter.drawLine(21, 19, 21, 23)
+        elif tool == "sort":
+            for y, width in ((6, 5), (12, 8), (18, 11)):
+                painter.drawLine(3, y, 3 + width, y)
+            painter.drawLine(18, 18, 18, 5)
+            painter.drawPolyline([QPoint(15, 8), QPoint(18, 5), QPoint(21, 8)])
+        elif tool in ("previous", "next"):
+            x, dx = (15, -7) if tool == "previous" else (9, 7)
+            painter.drawLine(x, 5, x + dx, 12)
+            painter.drawLine(x + dx, 12, x, 19)
+        elif tool in ("minus", "plus"):
+            painter.drawLine(6, 12, 18, 12)
+            if tool == "plus":
+                painter.drawLine(12, 6, 12, 18)
+        elif tool == "copy":
+            painter.drawRect(4, 3, 12, 14)
+            painter.drawRect(8, 7, 12, 14)
+        elif tool == "delete":
+            painter.drawLine(4, 6, 20, 6)
+            painter.drawRect(8, 3, 8, 3)
+            painter.drawRect(6, 6, 12, 15)
+            painter.drawLine(10, 10, 10, 17)
+            painter.drawLine(14, 10, 14, 17)
+        else:
+            for x, y, dx, dy in (
+                (4, 4, 1, 1),
+                (20, 4, -1, 1),
+                (4, 20, 1, -1),
+                (20, 20, -1, -1),
+            ):
+                painter.drawLine(x, y, x + dx * 5, y)
+                painter.drawLine(x, y, x, y + dy * 5)
+        painter.end()
+        add_tool_pixmap(icon, pixmap)
     return icon
 
 

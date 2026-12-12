@@ -145,12 +145,7 @@ class BatchesPage(RecordsPage):
         self.history = app.history if app is not None else history
         self.language: Language = "zh"
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self._page = BatchList((), False)
         self._cursor: tuple[float, str] | None = None
         self._newer = False

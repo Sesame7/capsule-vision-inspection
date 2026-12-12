@@ -333,12 +333,7 @@ class HistoryPage(QWidget):
         self._detail_record_id: int | None = None
         self._image_issue: tuple[int, str, Path, str] | None = None
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.workspace = QWidget()

@@ -243,11 +243,12 @@ def locate_openssl() -> str:
     )
 
 
-def _run(args: list[str], *, input_text: str | None = None) -> None:
+def _run(args: list[str], *, input_text: str) -> None:
     result = subprocess.run(
         args,
         input=input_text,
-        capture_output=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -411,16 +412,22 @@ def _workstation(arguments: list[str]) -> None:
     env = {key: val for key, val in os.environ.items() if key.upper() != "PSMODULEPATH"}
     options = ["-NoProfile", "-NonInteractive"]
     args = [*options, "-File", str(SCRIPTS / "Set-ReportWorkstation.ps1"), *arguments]
-    if ctypes.windll.shell32.IsUserAnAdmin():
-        result = subprocess.run(
-            [shell, *args],
+
+    def run(
+        command: list[str], payload: bytes | None = None
+    ) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            [shell, *command],
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if payload is None else None,
+            input=payload,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NO_WINDOW,
-            check=False,
         )
+
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        result = run(args)
         stderr = result.stderr
     else:
         channel = "Local\\ReportEnrollment-" + uuid4().hex
@@ -431,17 +438,10 @@ def _workstation(arguments: list[str]) -> None:
         relay = _CAPTURE_WORKSTATION.replace("CHANNEL", channel).replace("ARGS", argv)
         broker = RUN_AS_WORKSTATION.replace("CHANNEL", channel)
         with mmap.mmap(-1, 8192, tagname=channel) as diagnostic:
-            result = subprocess.run(
-                [shell, *options, "-Command", broker],
-                env=env,
-                input=subprocess.list2cmdline([*options, "-Command", relay]).encode(
-                    "ascii"
-                ),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                check=False,
+            payload = subprocess.list2cmdline([*options, "-Command", relay]).encode(
+                "ascii"
             )
+            result = run([*options, "-Command", broker], payload)
             stderr = diagnostic.read().rstrip(b"\0") or result.stderr
     if not result.returncode:
         return

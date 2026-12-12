@@ -82,7 +82,12 @@ from capsule_vision.localization.languages import Language
 from .direction import LTR, file_dialog_options, message_box, technical_run
 from .editing import EditingCoordinator, PendingRoiInput
 from .future_delivery import FutureDelivery
-from .image_tools import ImageToolbar, image_icon, navigation_image_icon
+from .image_tools import (
+    ImageToolbar,
+    choose_reference_image,
+    image_icon,
+    navigation_image_icon,
+)
 from .permissions import failure_key, permits
 from .production_presentation import Indicator
 from .roi_canvas import RoiCanvas
@@ -1359,17 +1364,8 @@ class VisionPage(QWidget):
     def import_image(self) -> None:
         if self._reading or self._preparing:
             return
-        caption = text("vision_import", self.language)
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            caption,
-            "",
-            f"{caption} (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)",
-            "",
-            file_dialog_options(self),
-        )
-        if path:
-            self.load_image(Path(path))
+        if path := choose_reference_image(self, self.language):
+            self.load_image(path)
 
     def load_image(self, path: Path) -> None:
         if self._reading or self._preparing:

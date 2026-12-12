@@ -498,33 +498,41 @@ def stylesheet(
     """
 
 
+def _dimmed(pixmap: QPixmap) -> QPixmap:
+    disabled = QPixmap(pixmap.size())
+    disabled.setDevicePixelRatio(pixmap.devicePixelRatio())
+    disabled.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(disabled)
+    painter.setOpacity(0.35)
+    painter.drawPixmap(0, 0, pixmap)
+    painter.end()
+    return disabled
+
+
+def add_tool_pixmap(icon: QIcon, pixmap: QPixmap) -> None:
+    disabled = _dimmed(pixmap)
+    for state in (QIcon.State.Off, QIcon.State.On):
+        icon.addPixmap(pixmap, QIcon.Mode.Normal, state)
+        icon.addPixmap(disabled, QIcon.Mode.Disabled, state)
+
+
 @cache
 def camera_icon(color: str = Style.primary) -> QIcon:
     """Shared Vision/Production camera strokes, including the existing dimmed mode."""
     icon = QIcon()
-    for checked in (False, True):
-        for dpr in (1.0, 1.25, 1.5, 2.0):
-            pixmap = QPixmap(round(24 * dpr), round(24 * dpr))
-            pixmap.setDevicePixelRatio(dpr)
-            pixmap.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(pixmap)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(QPen(QColor(color), 1.6))
-            painter.drawRect(3, 8, 18, 12)
-            painter.drawRect(7, 5, 7, 3)
-            painter.drawEllipse(8, 10, 8, 8)
-            painter.drawPoint(18, 11)
-            painter.end()
-            state = QIcon.State.On if checked else QIcon.State.Off
-            icon.addPixmap(pixmap, QIcon.Mode.Normal, state)
-            dimmed = QPixmap(pixmap.size())
-            dimmed.setDevicePixelRatio(dpr)
-            dimmed.fill(Qt.GlobalColor.transparent)
-            muted = QPainter(dimmed)
-            muted.setOpacity(0.35)
-            muted.drawPixmap(0, 0, pixmap)
-            muted.end()
-            icon.addPixmap(dimmed, QIcon.Mode.Disabled, state)
+    for dpr in (1.0, 1.25, 1.5, 2.0):
+        pixmap = QPixmap(round(24 * dpr), round(24 * dpr))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(color), 1.6))
+        painter.drawRect(3, 8, 18, 12)
+        painter.drawRect(7, 5, 7, 3)
+        painter.drawEllipse(8, 10, 8, 8)
+        painter.drawPoint(18, 11)
+        painter.end()
+        add_tool_pixmap(icon, pixmap)
     return icon
 
 
@@ -678,14 +686,7 @@ def production_icon(kind: str, foreground: str | None = None) -> QIcon:
         painter.end()
         icon.addPixmap(pixmap)
         if kind == "batch":
-            disabled = QPixmap(pixmap.size())
-            disabled.setDevicePixelRatio(dpr)
-            disabled.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(disabled)
-            painter.setOpacity(0.35)
-            painter.drawPixmap(0, 0, pixmap)
-            painter.end()
-            icon.addPixmap(disabled, QIcon.Mode.Disabled)
+            icon.addPixmap(_dimmed(pixmap), QIcon.Mode.Disabled)
     return icon
 
 

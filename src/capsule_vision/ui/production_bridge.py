@@ -4,7 +4,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from time import monotonic
 
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
 from capsule_vision.application import (
     ProductionApplication,
@@ -92,14 +92,8 @@ class QtProductionBridge(QObject):
         self._command_revision = 0
         self._fault_recovery_revision = 0
         self._command_tokens: dict[str, int] = {}
-        # Reuse the established destruction-safe Future delivery gate unchanged.
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self.timer = QTimer(self)
         self.timer.setInterval(poll_ms)
         self.timer.timeout.connect(self.refresh)

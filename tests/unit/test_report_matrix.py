@@ -143,7 +143,7 @@ def test_matrix_pagination_and_numeric_columns(
             29 * runs,
             4 * runs,
         )
-        write_pdf(db, tmp_path / "matrix.pdf", "en", Event())
+        write_pdf(data, tmp_path / "matrix.pdf")
         counts = Counter(drawn)
         groups = counts["Batch Total"]
         assert groups >= 1 and (groups > 1) is bool(extra)
@@ -192,7 +192,7 @@ def test_matrix_missing_coverage_does_not_turn_into_zero(tmp_path: Path) -> None
             for row in data.batch_category_rows()
         )
         output = tmp_path / "unavailable.pdf"
-        write_pdf(db, output, "en", Event())
+        write_pdf(data, output)
         assert "—" in pdf_text(output)
 
 
@@ -207,7 +207,7 @@ def test_matrix_literal_suffix_collisions_keep_distinct_columns(tmp_path: Path) 
         names = data.category_names()
         assert len(set(names.values())) == len(names)
         assert "Length (ViMo) (2)" in names.values()
-        assert data.matrix_table().headers == (
+        assert data.table().headers == (
             "Run",
             "Inspected",
             "NG",
@@ -256,9 +256,9 @@ def test_zero_denominator_with_and_without_an_attributed_group(
             (0 if groups else None, 0),
             (0, 0),
         ]
-        assert defects.matrix_table().headers == ("Run", "Inspected", "NG")
+        assert defects.table().headers == ("Run", "Inspected", "NG")
         output = tmp_path / "empty-group.pdf"
-        write_pdf(db, output, "en", Event())
+        write_pdf(defects, output)
         assert "Inspected" in pdf_text(output)
 
         db.execute("UPDATE meta SET scope='batch'")
@@ -266,7 +266,7 @@ def test_zero_denominator_with_and_without_an_attributed_group(
         total, run = production.production_rows()
         assert total[-4:] == ((0, 0, 0, None) if groups else (None,) * 4)
         assert run[-4:] == (0, 0, 0, None)
-        write_pdf(db, output, "en", Event())
+        write_pdf(production, output)
         assert "%" not in pdf_text(output)
 
 
@@ -280,4 +280,4 @@ def test_oversized_recorded_label_fails_pdf_without_pagination_loop(
             ("Long " * 1000,),
         )
         with pytest.raises(ValueError, match="heading is too tall"):
-            write_pdf(db, tmp_path / "long.pdf", "en", Event())
+            write_pdf(ReportData(db, "en", Event()), tmp_path / "long.pdf")

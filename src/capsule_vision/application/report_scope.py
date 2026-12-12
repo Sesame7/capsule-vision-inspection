@@ -3,7 +3,9 @@
 import json
 import sqlite3
 import zlib
+from collections.abc import Generator
 from concurrent.futures import CancelledError, Future
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -130,30 +132,25 @@ def validate_batch_report_request(request: object) -> None:
         raise ValueError("Unsupported report request")
 
 
-def capture_report(
-    db: sqlite3.Connection,
-    request: ReportRequest,
-    snapshot: Path,
-    now: float,
-    loss_run: str | None,
-    cancel: Event,
-) -> None:
+@contextmanager
+def report_snapshot(
+    db: sqlite3.Connection, path: Path, cancel: Event
+) -> Generator[None]:
+    """Attach one private snapshot for a cancellable transaction on its storage owner."""
     if cancel.is_set():
         raise CancelledError()
-    db.execute("ATTACH DATABASE ? AS report", (str(snapshot),))
+    db.execute("ATTACH DATABASE ? AS report", (str(path),))
     try:
         with db:
             db.execute("BEGIN")
             db.set_progress_handler(lambda: int(cancel.is_set()), 4096)
-            try:
-                _capture(db, request, now, loss_run)
-            finally:
-                db.set_progress_handler(None, 0)
+            yield
     except sqlite3.OperationalError:
         if cancel.is_set():
             raise CancelledError() from None
         raise
     finally:
+        db.set_progress_handler(None, 0)
         db.execute("DETACH DATABASE report")
 
 
@@ -169,24 +166,30 @@ RUNS_SELECT = """SELECT r.uuid,
         LEFT JOIN main.run_positions p ON p.run=r.uuid WHERE r.batch=?"""
 
 
-def _capture(
-    db: sqlite3.Connection, request: ReportRequest, now: float, loss_run: str | None
+def capture_report(
+    db: sqlite3.Connection,
+    request: ReportRequest,
+    snapshot: Path,
+    now: float,
+    loss_run: str | None,
+    cancel: Event,
 ) -> None:
-    db.execute(
-        "CREATE TABLE report.meta AS SELECT ? AS scope, ? AS observed",
-        (request.scope, now),
-    )
-    db.execute(
-        "CREATE TABLE report.batch AS " + BATCH_SELECT,
-        (request.batch,),
-    )
-    if not db.execute("SELECT 1 FROM report.batch").fetchone():
-        raise ValueError("Production Batch unavailable")
-    db.execute(
-        "CREATE TABLE report.runs AS " + RUNS_SELECT,
-        (loss_run, request.batch),
-    )
-    if request.scope == "defects":
-        for table in ("run_coverage", "run_categories"):
-            db.execute(f"""CREATE TABLE report.{table} AS SELECT c.* FROM main.{table} c
-                JOIN report.runs r ON r.uuid=c.run""")
+    with report_snapshot(db, snapshot, cancel):
+        db.execute(
+            "CREATE TABLE report.meta AS SELECT ? AS scope, ? AS observed",
+            (request.scope, now),
+        )
+        db.execute(
+            "CREATE TABLE report.batch AS " + BATCH_SELECT,
+            (request.batch,),
+        )
+        if not db.execute("SELECT 1 FROM report.batch").fetchone():
+            raise ValueError("Production Batch unavailable")
+        db.execute(
+            "CREATE TABLE report.runs AS " + RUNS_SELECT,
+            (loss_run, request.batch),
+        )
+        if request.scope == "defects":
+            for table in ("run_coverage", "run_categories"):
+                db.execute(f"""CREATE TABLE report.{table} AS SELECT c.* FROM main.{table} c
+                    JOIN report.runs r ON r.uuid=c.run""")

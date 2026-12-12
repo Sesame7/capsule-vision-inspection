@@ -5,6 +5,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from threading import Condition, Event, Thread, get_ident
 from threading import enumerate as threads
@@ -97,13 +98,11 @@ from capsule_vision.configuration import (
 )
 from capsule_vision.diagnostics import (
     DiagnosticLevel,
-    RunDiagnostics,
     RuntimeDiagnostics,
 )
 from capsule_vision.inference import BoundingRect, ImageResult
 from capsule_vision.inference._validation import uint8_array
 from capsule_vision.inspection import CameraId, CycleStatus, FrameId
-from capsule_vision.inspection.production import InspectionLayout
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 from capsule_vision.ui.bootstrap import create_window
@@ -382,24 +381,9 @@ def test_archive_is_independent_of_accounting_and_reports_and_joined_on_shutdown
             raise OSError("Simulated full disk")
         return write_png(directory, item)
 
-    def archiver(
-        settings: ImageArchiveSettings,
-        generation: int,
-        cameras: tuple[CameraId, ...],
-        *,
-        diagnostics: RunDiagnostics | None = None,
-        group_layout: InspectionLayout | None = None,
-    ) -> ImageArchive:
-        return ImageArchive(
-            settings,
-            generation,
-            cameras,
-            writer=writer,
-            diagnostics=diagnostics,
-            group_layout=group_layout,
-        )
-
-    monkeypatch.setattr(production_session, "ImageArchive", archiver)
+    monkeypatch.setattr(
+        production_session, "ImageArchive", partial(ImageArchive, writer=writer)
+    )
 
     class DefectEngine(Engine):
         def infer(self, image_bgr: NDArray[np.generic]) -> ImageResult:
@@ -556,24 +540,9 @@ def test_four_cycle_archive_burst_drains_and_links_with_a_blocked_writer(
         assert release.wait(4 * WAIT)
         return write_png(directory, item)
 
-    def archiver(
-        settings: ImageArchiveSettings,
-        generation: int,
-        cameras: tuple[CameraId, ...],
-        *,
-        diagnostics: RunDiagnostics | None = None,
-        group_layout: InspectionLayout | None = None,
-    ) -> ImageArchive:
-        return ImageArchive(
-            settings,
-            generation,
-            cameras,
-            writer=writer,
-            diagnostics=diagnostics,
-            group_layout=group_layout,
-        )
-
-    monkeypatch.setattr(production_session, "ImageArchive", archiver)
+    monkeypatch.setattr(
+        production_session, "ImageArchive", partial(ImageArchive, writer=writer)
+    )
     engine = Engine()
     engine.release_warm.set()
     startup = authenticated_startup(data, engine_factory=lambda _: engine)
@@ -1579,6 +1548,13 @@ def test_operator_can_use_connected_source_while_engineering_settings_are_read_o
         delivery.detach()
 
 
+def ready_engine(engines: list[Engine], _prepared: object) -> Engine:
+    engine = Engine()
+    engine.release_warm.set()
+    engines.append(engine)
+    return engine
+
+
 def without_folders(path: Path) -> None:
     source = load_camera_sources(path)
     save_camera_sources(
@@ -1608,13 +1584,7 @@ def test_idle_capture_is_one_shot_owned_and_never_enters_production(
 
     monkeypatch.setattr(passive, "retrieve", observe)
 
-    def factory(_prepared: object) -> Engine:
-        engine = Engine()
-        engine.release_warm.set()
-        engines.append(engine)
-        return engine
-
-    startup = authenticated_startup(data, engine_factory=factory)
+    startup = authenticated_startup(data, engine_factory=partial(ready_engine, engines))
     app = startup.application
     assert isinstance(app, SourceConnectionCommands)
     original = data.sources.read_bytes(), data.machine.read_bytes()
@@ -1992,13 +1962,7 @@ def test_synthetic_warmup_uses_actual_distinct_shapes_on_single_engine_owner(
     passive.dimensions[SERIALS[4]] = 64, 24
     engines: list[Engine] = []
 
-    def factory(_prepared: object) -> Engine:
-        engine = Engine()
-        engine.release_warm.set()
-        engines.append(engine)
-        return engine
-
-    startup = authenticated_startup(data, engine_factory=factory)
+    startup = authenticated_startup(data, engine_factory=partial(ready_engine, engines))
     app = startup.application
     assert isinstance(app, SourceConnectionCommands)
     try:
@@ -2038,13 +2002,7 @@ def test_start_connects_basler_and_reuses_it_without_startup_results(
     save_basler(data.sources)
     engines: list[Engine] = []
 
-    def factory(_prepared: object) -> Engine:
-        engine = Engine()
-        engine.release_warm.set()
-        engines.append(engine)
-        return engine
-
-    startup = authenticated_startup(data, engine_factory=factory)
+    startup = authenticated_startup(data, engine_factory=partial(ready_engine, engines))
     app = startup.application
     assert isinstance(app, SourceProductionApplication)
     runs: list[UUID] = []
@@ -2201,13 +2159,7 @@ def test_basler_start_uses_validated_captured_mapping(
     save_basler(data.sources)
     engines: list[Engine] = []
 
-    def factory(_prepared: object) -> Engine:
-        engine = Engine()
-        engine.release_warm.set()
-        engines.append(engine)
-        return engine
-
-    startup = authenticated_startup(data, engine_factory=factory)
+    startup = authenticated_startup(data, engine_factory=partial(ready_engine, engines))
     app = startup.application
     assert isinstance(app, SourceProductionApplication)
     candidate = startup.prepared
@@ -2441,13 +2393,7 @@ def test_source_lifetime_idle_discard_restart_recipe_and_batch(
     without_folders(data.sources)
     engines: list[Engine] = []
 
-    def factory(_prepared: object) -> Engine:
-        engine = Engine()
-        engine.release_warm.set()
-        engines.append(engine)
-        return engine
-
-    startup = authenticated_startup(data, engine_factory=factory)
+    startup = authenticated_startup(data, engine_factory=partial(ready_engine, engines))
     app = startup.application
     assert isinstance(app, SourceConnectionCommands)
     original = data.sources.read_bytes(), data.machine.read_bytes()

@@ -330,12 +330,7 @@ class NgCapsulesPage(HistoryEventTable):
         self._cancel = Event()
         self._error = ""
         self._delivery = FutureDelivery()
-        self._delivery.emitter.completed.connect(
-            self._completed, Qt.ConnectionType.QueuedConnection
-        )
-        self.destroyed.connect(
-            self._delivery.detach, Qt.ConnectionType.DirectConnection
-        )
+        self._delivery.connect(self, self._completed)
         self.sort_button = QPushButton()
         self.sort_button.setObjectName("ngCapsuleSort")
         self.sort_button.setFixedSize(Style.touch, Style.touch)
