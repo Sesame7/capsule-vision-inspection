@@ -20,9 +20,12 @@ from PySide6.QtGui import (
     QFont,
     QFontMetricsF,
     QIcon,
+    QKeySequence,
+    QMouseEvent,
     QPaintEvent,
     QPalette,
     QResizeEvent,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -38,6 +41,7 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionButton,
     QStylePainter,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -169,6 +173,32 @@ def _camera_failure_text(
     return caption, "\n".join(details)
 
 
+class _MetricGroup(QWidget):
+    """Expose the value's current explanation on a tap anywhere in its tile."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.value = QLabel("0")
+
+    @Slot()
+    def show_help(self) -> None:
+        QToolTip.showText(
+            self.mapToGlobal(self.rect().center()),
+            self.value.toolTip(),
+            self,
+            self.rect(),
+        )
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(
+            event.position().toPoint()
+        ):
+            self.show_help()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class PlayerButton(QPushButton):
     """The existing native action button, with a fixed icon-above-caption drawing."""
 
@@ -251,6 +281,7 @@ class MainWindow(QMainWindow):
         self._operation_presentation: tuple[object, ...] | None = None
         self._displayed_actions: dict[str, str | None] = {}
         self._startup_notices = startup_notices
+        self._recipe_footer_keys: frozenset[str] = frozenset()
         self._event_text = ""
         self.snapshot = snapshot
         self._frames: dict[CameraId, DisplayFrame] = {}
@@ -419,8 +450,12 @@ class MainWindow(QMainWindow):
         for column, key in enumerate(
             ("cycles", "channel_ok", "channel_ng", "channel_empty", "processing")
         ):
-            group = QWidget()
+            group = _MetricGroup()
             self._metric_groups.append(group)
+            if key == "channel_ok":
+                QShortcut(QKeySequence(Qt.Key.Key_F1), metrics).activated.connect(
+                    group.show_help
+                )
             row = QHBoxLayout(group)
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(12)
@@ -432,7 +467,7 @@ class MainWindow(QMainWindow):
             caption = QLabel()
             caption.setProperty("role", "secondary")
             caption.setStyleSheet("font-size: 13px;")
-            value = QLabel("0")
+            value = group.value
             value.setLayoutDirection(LTR)
             value.setStyleSheet("font-size: 24px; font-weight: 600;")
             labels.addWidget(caption)
@@ -441,13 +476,6 @@ class MainWindow(QMainWindow):
             metric_row.addWidget(group, 0, column)
             self.metrics[key] = (value, caption)
         summary_layout.addWidget(metrics)
-        self.count_basis = QLabel()
-        self.count_basis.setTextFormat(Qt.TextFormat.PlainText)
-        self.count_basis.setWordWrap(True)
-        self.count_basis.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.count_basis.setProperty("role", "secondary")
-        self.count_basis.setStyleSheet("font-size: 13px;")
-        summary_layout.addWidget(self.count_basis)
         page.addWidget(summary)
         workspace = QWidget()
         workspace.setLayoutDirection(LTR)
@@ -474,7 +502,9 @@ class MainWindow(QMainWindow):
             bridge,
             self.editing,
             startup_feedback=lambda language: self._startup_feedback(
-                language, exclude="startup_communication"
+                language,
+                exclude="startup_communication",
+                omit_captions=self._recipe_footer_keys,
             ),
         )
         self.production_recipes = ProductionRecipes(self.editing)
@@ -947,10 +977,9 @@ class MainWindow(QMainWindow):
         # The effective counting basis follows the snapshot, even during Stop
         # or while an operator edits the settings for a later run.
         basis = text("pilot_channels_help" if pilot else "channel_count_help", language)
-        self.count_basis.setText(basis)
         for key in ("channel_ok", "channel_ng", "channel_empty"):
             value, caption = self.metrics[key]
-            value.setToolTip(basis)
+            set_status_tooltip(value, basis)
             value.setAccessibleDescription(basis)
             caption.setAccessibleDescription(basis)
             if pilot:
@@ -1164,10 +1193,16 @@ class MainWindow(QMainWindow):
         self._render()
 
     def _startup_feedback(
-        self, language: Language, *, exclude: str | None = None
+        self,
+        language: Language,
+        *,
+        exclude: str | None = None,
+        omit_captions: frozenset[str] = frozenset(),
     ) -> tuple[str, str]:
         notices = [notice for notice in self._startup_notices if notice.key != exclude]
-        keys = dict.fromkeys(notice.key for notice in notices)
+        keys = dict.fromkeys(
+            notice.key for notice in notices if notice.key not in omit_captions
+        )
         return (
             " · ".join(text(key, language) for key in keys),
             "\n".join(notice.detail for notice in notices),
@@ -1591,6 +1626,7 @@ class MainWindow(QMainWindow):
         fault = snapshot.state is ApplicationState.FAULT
         detail = ""
         camera_feedback = False
+        guidance_key: str | None = None
         if event_key in ("fault_note", "issue_note"):
             key = {
                 "startup": "startup_error",
@@ -1609,13 +1645,15 @@ class MainWindow(QMainWindow):
                 event_key, text(event_key, language), command
             )
         elif page == 0 and snapshot.state is ApplicationState.UNCONFIGURED:
-            message = text("configure_first", language)
+            guidance_key = "configure_first"
+            message = text(guidance_key, language)
         else:
             message = ""
-        reselection_help = ""
+        inline_guidance = ""
         production_feedback = self.production_recipes.feedback if page == 0 else None
         if production_feedback and not (warning or fault or self._closing):
             key, detail = production_feedback
+            guidance_key = key
             message = text(key, language)
             warning = key not in ("preparing", "process_applying")
         elif (
@@ -1632,16 +1670,26 @@ class MainWindow(QMainWindow):
             )
             not in (None, "permission_operator")
         ):
+            guidance_key = hint
             if (
                 hint == "recipe_reprepare_hint"
                 and self.production_recipes.shows_reselection_placeholder
             ):
-                reselection_help = text(hint, language)
+                inline_guidance = text(hint, language)
                 message = ""
             else:
                 message = text(hint, language)
                 warning = hint not in _START_WAIT_HINTS
                 camera_feedback = hint == "source_connection_error"
+        # The empty camera area already shows this instruction. Leave the
+        # footer available for independent file, service or device warnings.
+        if (
+            not self.cards
+            and guidance_key == self.production_recipes.setup_guidance_key
+        ):
+            inline_guidance = message
+            message = ""
+            warning = False
         command_issue = (
             self._command_issues[command]
             if command and event_key == "command_error"
@@ -1683,11 +1731,23 @@ class MainWindow(QMainWindow):
         # Expected first-run setup stays on Production; genuine saved-file
         # issues remain available alongside the owning page's feedback.
         configuration_message, configuration_issue = self._startup_feedback(
-            language, exclude="camera_setup" if page != 0 else None
+            language,
+            exclude="camera_setup" if page != 0 else None,
+            omit_captions=frozenset() if self.cards else frozenset({"camera_setup"}),
         )
+        footer_keys: frozenset[str] = frozenset()
         if configuration_message and not (warning or fault or self._closing):
             message, detail = configuration_message, configuration_issue
             warning = True
+            if page == 1:
+                footer_keys = frozenset(
+                    notice.key
+                    for notice in self._startup_notices
+                    if notice.key != "camera_setup"
+                )
+        if self._recipe_footer_keys != footer_keys:
+            self._recipe_footer_keys = footer_keys
+            self.recipe_page.refresh_feedback()
         workspace = self.vision_workspace
         vision_feedback = (
             workspace.feedback if workspace is not None and page == 4 else None
@@ -1742,13 +1802,14 @@ class MainWindow(QMainWindow):
             if fault and not self._closing and self.buttons["secondary"].isEnabled()
             else ""
         )
-        configuration_detail = (
-            "\n".join((configuration_message, configuration_issue))
-            if configuration_message
-            and configuration_message != message
-            and not self._closing
-            else ""
-        )
+        configuration_detail = ""
+        if not self._closing:
+            if not configuration_message:
+                configuration_detail = configuration_issue
+            elif configuration_message != message:
+                configuration_detail = "\n".join(
+                    (configuration_message, configuration_issue)
+                )
         service_details = (
             "\n".join(part for part in issue if part)
             for issue in service_issues
@@ -1770,7 +1831,7 @@ class MainWindow(QMainWindow):
             )
             if part
         )
-        announcement = message or reselection_help
+        announcement = message or inline_guidance
         tooltip = "\n".join(part for part in (announcement, description) if part)
         set_status_tooltip(self.event_label, tooltip)
         self.event_label.setAccessibleName(announcement)
@@ -1779,6 +1840,7 @@ class MainWindow(QMainWindow):
         self.event_label.setStyleSheet(
             f"color: {colors.fault if fault else colors.warning if warning else colors.secondary};"
         )
+        self.event_frame.event_separator.setVisible(bool(message))
         self.event_icon.setVisible(bool(message))
         self.event_icon.setToolTip("")
         self.event_icon.setAccessibleName(message)

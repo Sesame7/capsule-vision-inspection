@@ -1107,6 +1107,10 @@ class RecipePage(QWidget):
         self.identity.setText("" if state == "saved" else text(state, language))
         self.identity.setToolTip("")
         self.identity.setAccessibleName(text(state, language))
+        self.refresh_feedback()
+
+    def refresh_feedback(self) -> None:
+        language = self.language
         startup_message, startup_details = self._startup_feedback(language)
         feedback = text(self._feedback, language) if self._feedback else ""
         self.status.setText(
@@ -1116,7 +1120,11 @@ class RecipePage(QWidget):
                 if startup_message
                 else ""
             )
-            or (text("recipe_error", language) if self._catalog_error else "")
+            or (
+                text("recipe_error", language)
+                if self._catalog_error and not startup_details
+                else ""
+            )
             or feedback
             or (text("recipe_labels_error", language) if self._labels_error else "")
         )

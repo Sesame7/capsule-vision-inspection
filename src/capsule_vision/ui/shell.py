@@ -485,13 +485,21 @@ class StatusBar(QFrame):
         self.alarm_icon, self.alarm = self._item(row)
         self.event_icon, self.event_label = self._item(row, flexible=True)
 
-    @staticmethod
-    def _item(row: QHBoxLayout, *, flexible: bool = False) -> tuple[QLabel, QLabel]:
+    def _item(
+        self, row: QHBoxLayout, *, flexible: bool = False
+    ) -> tuple[QLabel, QLabel]:
         if row.count():
             separator = QFrame()
             separator.setFrameShape(QFrame.Shape.VLine)
             separator.setFixedHeight(18)
             row.addWidget(separator)
+            if flexible:
+                self.event_separator = separator
+                # Keep the feedback slot fixed when a fault appears or clears.
+                policy = separator.sizePolicy()
+                policy.setRetainSizeWhenHidden(True)
+                separator.setSizePolicy(policy)
+                separator.hide()
         group = QWidget()
         group.setSizePolicy(
             QSizePolicy.Policy.Expanding if flexible else QSizePolicy.Policy.Fixed,

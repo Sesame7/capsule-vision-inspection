@@ -52,6 +52,12 @@ def test_absent_data_opens_five_page_unconfigured_shell(
         assert window.snapshot.state is ApplicationState.UNCONFIGURED
         assert not window.buttons["operation"].isEnabled()
         assert window.event_label.toolTip() and startup.issues
+        assert window.configuration_placeholder.isVisible()
+        assert window.configuration_placeholder.text() == text(
+            "configure_first", window.language
+        )
+        assert not window.event_label.text()
+        assert not window.event_frame.event_separator.isVisible()
         window.navigate(1)
         window.navigate(4)
         window.language_selector.activated.emit(

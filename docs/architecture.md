@@ -163,9 +163,12 @@ Group totals count channel positions once. Per-Cycle, disabled reporting and
 Folder count occurrences. Preserve the effective basis through Stop, failed
 Start and reporting drafts. Confirmed Clear Statistics in READY without a
 named Batch clears only in-memory counters and indications.
-The Inspect page displays the current counting basis beside the totals. Batch
-records and Review always describe the stored group positions. Repeated
-inspections of the same capsule count separately in per-Cycle mode.
+Inspect labels the current totals as groups or Cycles. Repeated inspections of
+the same capsule count separately in per-Cycle mode. Hover over a result value
+or tap its tile for the effective counting rule. In Batches, hover over or tap
+the Inspected, OK or NG column header for the formula and group definition.
+F1 opens the same help on each page. Batch records always use stored group
+positions. Review and production reports keep the definition visible.
 [Operator terminology](terminology.md)
 
 Cycle, group, archive-link and alarm detail expire incrementally after 30 days.

@@ -81,7 +81,7 @@ def test_folder_warning_survives_preparation_and_source_save_until_start(
         assert missing in window.recipe_page.status.toolTip()
         assert (
             text("startup_source_unavailable", language)
-            in window.recipe_page.status.text()
+            not in window.recipe_page.status.text()
         )
         assert not engine.calls
         assert startup.application.snapshot().state is ApplicationState.READY

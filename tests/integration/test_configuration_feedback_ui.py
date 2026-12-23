@@ -226,7 +226,7 @@ def test_repeated_catalog_notices_keep_order_and_details_after_other_resolutions
             second.detail,
             comm.detail,
         ]
-        assert status.text() == recipe_caption
+        assert recipe_caption not in status.text()
         assert status.accessibleDescription().startswith(
             f"{first.detail}\n{second.detail}"
         )
@@ -241,6 +241,12 @@ def test_repeated_catalog_notices_keep_order_and_details_after_other_resolutions
             first.detail,
             second.detail,
         ]
+        assert not status.text()
+        # A higher-priority global error must not suppress the local warning.
+        window.bridge.command_failed.emit("recipe", ValueError("test failure"))
+        assert footer.accessibleName() != recipe_caption
+        assert status.text() == recipe_caption
+        assert second.detail in status.toolTip()
     finally:
         close_window(window)
         delivery.detach()

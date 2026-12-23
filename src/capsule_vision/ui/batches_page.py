@@ -12,7 +12,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QToolTip,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -62,6 +63,7 @@ _COLUMNS = (
     ("report_pass_rate", "98.56%", "100.00%", 1),
 )
 _INFO = ("batch_product", "batch_specification", "batch_notes")
+_COUNT_COLUMNS = (4, 5, 6)  # Positions inspected, OK and NG
 _RUN_OUTCOMES = {
     "open": "state_RUNNING",
     "stopped": "report_stopped",
@@ -188,6 +190,11 @@ class BatchesPage(RecordsPage):
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.table.header().setStretchLastSection(False)
         self.table.header().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.table.header().setSectionsClickable(True)
+        self.table.header().sectionClicked.connect(self._show_count_hint)
+        QShortcut(QKeySequence(Qt.Key.Key_F1), self).activated.connect(
+            self._show_count_hint
+        )
         self.table.header().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
@@ -197,11 +204,6 @@ class BatchesPage(RecordsPage):
         self.table.itemExpanded.connect(self._expand)
         self.table.itemCollapsed.connect(self._collapse)
         root.addWidget(self.table, 1)
-        self.count_basis = QLabel()
-        self.count_basis.setTextFormat(Qt.TextFormat.PlainText)
-        self.count_basis.setWordWrap(True)
-        self.count_basis.setProperty("role", "secondary")
-        root.addWidget(self.count_basis)
         self.metadata = QFrame()
         self.metadata.setObjectName("batchMetadata")
         card = QVBoxLayout(self.metadata)
@@ -252,19 +254,44 @@ class BatchesPage(RecordsPage):
             self._metadata()
         return super().eventFilter(watched, event)
 
+    @Slot()
+    @Slot(int)
+    def _show_count_hint(self, column: int = _COUNT_COLUMNS[0]) -> None:
+        if column not in _COUNT_COLUMNS:
+            return
+        header = self.table.header()
+        section = QRect(
+            header.sectionViewportPosition(column),
+            0,
+            header.sectionSize(column),
+            header.height(),
+        )
+        QToolTip.showText(
+            header.viewport().mapToGlobal(section.center()),
+            self.table.headerItem().toolTip(column),
+            header.viewport(),
+            section,
+        )
+
     def set_language(self, language: Language) -> None:
+        old_hint = self.table.accessibleDescription()
+        if language != self.language and old_hint and QToolTip.text() == old_hint:
+            QToolTip.hideText()
         if self.signing is not None and self.language != language:
             self.signing.reject()
         self.language = language
         self.review.setText(text("batch_review_action", language))
-        self.count_basis.setText(position_count_hint(language))
+        basis = position_count_hint(language)
         self.navigation_language(language)
         self.table.setAccessibleName(text("records_batches", language))
+        self.table.setAccessibleDescription(basis)
         header = self.table.headerItem()
         for col, (key, _, _, _) in enumerate(_COLUMNS):
             caption = text(key, language)
             header.setText(col, caption)
-            header.setToolTip(col, caption)
+            header.setToolTip(col, basis if col in _COUNT_COLUMNS else caption)
+            if col in _COUNT_COLUMNS:
+                header.setData(col, Qt.ItemDataRole.AccessibleDescriptionRole, basis)
             header.setData(col, Qt.ItemDataRole.AccessibleTextRole, caption)
             header.setTextAlignment(
                 col,
@@ -703,6 +730,8 @@ class BatchesPage(RecordsPage):
                 self._request_list()
 
     def _metadata(self) -> None:
+        # Keep the table steady when selection changes, even for blank records.
+        self.metadata.setVisible(bool(self._page.rows))
         data = self.detail
         values = (
             (data.info.product, data.info.specification, data.info.notes)

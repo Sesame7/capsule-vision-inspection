@@ -960,6 +960,7 @@ def test_latest_technical_evidence_is_global_and_historical_counts_do_not_warn(
         window.navigate(page)
         assert window.event_label.toolTip() == error
         assert window.event_icon.isVisible()
+        assert window.event_frame.event_separator.isVisible()
         assert Style.warning in window.event_label.styleSheet()
         assert window.bridge.application.snapshot() == before
     complete_cycle(window, session, 2, TechnicalStatus.SUCCESS, ProductJudgment.NG)
@@ -972,6 +973,7 @@ def test_latest_technical_evidence_is_global_and_historical_counts_do_not_warn(
         assert window.event_frame.isVisible()
         assert not window.event_label.text() and not window.event_label.toolTip()
         assert not window.event_icon.isVisible()
+        assert not window.event_frame.event_separator.isVisible()
         assert Style.secondary in window.event_label.styleSheet()
         assert window.bridge.application.snapshot() == healthy
 

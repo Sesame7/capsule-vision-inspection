@@ -92,6 +92,12 @@ def test_valid_saved_selection_survives_incomplete_setup(
             if missing == "machine":
                 assert window.configuration_placeholder.isVisible()
                 assert window.configuration_placeholder.text() == guidance
+                assert not window.event_label.text()
+                assert not window.event_icon.isVisible()
+                assert not window.event_frame.event_separator.isVisible()
+            else:
+                assert window.event_label.text()
+                assert window.event_frame.event_separator.isVisible()
             assert startup.application.snapshot() == snapshot
             assert picker.recipes.currentData() == "local"
         with pytest.raises(ApplicationStateError):

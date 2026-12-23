@@ -13,6 +13,12 @@ Use the [Qt style](../src/capsule_vision/ui/style.py) for spacing, touch targets
 icons and states. Prioritize frequent tasks and evidence. Wrap related controls
 as a group and disclose secondary detail on demand.
 
+Show shared setup guidance once. Keep independent warnings visible and
+preserve their details when a higher-priority message takes the status bar.
+Keep the status fields steady when the final message and its separator hide.
+Reserve the Batch details area while browsing rows and collapse it for an
+empty list.
+
 Size ordinary controls from the active language’s shaped captions and reserve
 space for alternate action states. Keep the five destinations on one navigation
 row. Mirror navigation, forms and tables with the reading direction. Keep the

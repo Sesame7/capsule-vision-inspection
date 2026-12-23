@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QTableWidget,
     QTableWidgetItem,
+    QToolTip,
     QTreeWidgetItem,
 )
 from tests.support.application import WAIT, FakeSession, close
@@ -44,7 +45,7 @@ from capsule_vision.localization.languages import (
     LANGUAGES,
     PRIMARY_LANGUAGES,
 )
-from capsule_vision.ui.batch_signing import BatchSigningDialog
+from capsule_vision.ui.batch_signing import BatchSigningDialog, position_count_hint
 from capsule_vision.ui.batches_page import BatchesPage
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
@@ -86,16 +87,70 @@ def test_batch_headings_and_counting_hint_fit_all_desktop_languages(
                 qapp.processEvents()
                 table, item = page.table, page.table.headerItem()
                 for col in range(table.columnCount()):
-                    assert item.text(col).replace("\n", " ") == item.toolTip(col)
+                    caption = item.text(col).replace("\n", " ")
+                    assert item.data(col, Qt.ItemDataRole.AccessibleTextRole) == caption
+                    if col in (4, 5, 6):
+                        hint = position_count_hint(language)
+                        assert (
+                            item.toolTip(col) == hint == table.accessibleDescription()
+                        )
+                        assert (
+                            item.data(col, Qt.ItemDataRole.AccessibleDescriptionRole)
+                            == hint
+                        )
+                        assert (
+                            "OK + NG" in hint
+                            and text("pilot_channels_help", language) in hint
+                        )
+                    else:
+                        assert item.toolTip(col) == caption
                     assert table.columnWidth(col) >= table.header().sectionSizeHint(
                         col
                     ), (language, width, col)
                     if width == 1840:
                         assert "\n" not in item.text(col)
                 assert table.horizontalScrollBar().maximum() == 0
-                hint = page.count_basis
-                assert hint.height() >= hint.heightForWidth(hint.width()) - 1, language
+                assert page.metadata.isHidden()
+                assert table.geometry().bottom() == page.contentsRect().bottom()
     finally:
+        page.dispose()
+        delete_widget(page)
+
+
+def test_batch_count_help_on_tap_and_keyboard(qapp: QApplication) -> None:
+    page = BatchesPage(None)
+    page.resize(1056, 760)
+    page.show()
+    page.activateWindow()
+    page.table.setFocus()
+    try:
+        for language in ("zh", "en", "ar"):
+            set_window_language(page, language)
+            page.set_language(language)
+            qapp.processEvents()
+            header = page.table.header()
+            QTest.keyClick(page.table, Qt.Key.Key_F1)
+            assert QToolTip.isVisible() and QToolTip.text() == position_count_hint(
+                language
+            )
+            QToolTip.hideText()
+            until(lambda: not QToolTip.isVisible())
+            for column in (4, 5, 6):
+                point = QPoint(
+                    header.sectionViewportPosition(column)
+                    + header.sectionSize(column) // 2,
+                    header.height() // 2,
+                )
+                QTest.mouseClick(
+                    header.viewport(), Qt.MouseButton.LeftButton, pos=point
+                )
+                assert QToolTip.isVisible() and QToolTip.text() == position_count_hint(
+                    language
+                )
+                QToolTip.hideText()
+            assert not page.table.selectedItems()
+    finally:
+        QToolTip.hideText()
         page.dispose()
         delete_widget(page)
 
@@ -236,6 +291,7 @@ def test_public_readonly_batch_metadata_and_export_context(
         assert all(parent(page).text(c) == "—" for c in range(4, 8))
         assert not parent(page).isExpanded()
         assert not hasattr(page, "edit")
+        assert page.metadata.isVisible()
         assert 60 <= page.metadata.height() <= 90
         assert all(not label.text() for label in page.metadata_labels)
         filters = window.records_filters
@@ -349,6 +405,12 @@ def test_public_readonly_batch_metadata_and_export_context(
         assert all(not label.text() for label in page.metadata_labels)
         assert page.metadata.height() == height
         assert app.snapshot().batch_uuid == other.uuid
+        filters.start.set_date(day.addDays(10))
+        until(lambda: page.table.topLevelItemCount() == 0)
+        assert page.metadata.isHidden() and page.message.isVisible()
+        filters.start.clear()
+        until(lambda: page.table.topLevelItemCount() == 3)
+        assert page.metadata.isVisible() and page.metadata.height() == height
     finally:
         close_window(window)
         delivery.detach()
@@ -689,7 +751,8 @@ def test_localized_review_uses_translated_summary_and_actionable_feedback(
                     "batch_review_confirmation", language
                 )
                 assert dialog.sign.text() == text("batch_review_sign", language)
-                assert page.count_basis.text() == dialog.count_basis.text()
+                assert page.table.headerItem().toolTip(4) == dialog.count_basis.text()
+                assert dialog.count_basis.isVisible()
                 assert (
                     text("pilot_channels_help", language) in dialog.count_basis.text()
                 )

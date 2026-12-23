@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QToolTip,
     QWidget,
 )
 from tests.support.application import WAIT, FakeSession, close, prepared, production
@@ -2207,6 +2208,33 @@ def test_production_layout_indicators_and_header_stability(
         raise
 
 
+def test_count_help_on_tap_and_keyboard(screen: tuple[MainWindow, FakeSession]) -> None:
+    window, session = screen
+    window.activateWindow()
+    window.buttons["operation"].setFocus()
+    cases: tuple[tuple[Language, bool], ...] = (
+        ("zh", True),
+        ("en", False),
+        ("ar", True),
+    )
+    for language, pilot in cases:
+        snapshot = replace(window.snapshot, pilot_counting=pilot)
+        window.bridge.snapshot_changed.emit(snapshot)
+        window.set_language(language)
+        QApplication.processEvents()
+        basis = text("pilot_channels_help" if pilot else "channel_count_help", language)
+        QTest.keyClick(window, Qt.Key.Key_F1)
+        assert QToolTip.isVisible() and QToolTip.text() == basis
+        QToolTip.hideText()
+        for key in ("channel_ok", "channel_ng", "channel_empty"):
+            value, caption = window.metrics[key]
+            for target in (value, caption, window.metric_icons[key]):
+                QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+                assert QToolTip.isVisible() and QToolTip.text() == basis
+                QToolTip.hideText()
+        assert window.snapshot == snapshot and not session.cycles
+
+
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
 def test_multilingual_player_captions_fit_without_moving_camera_layout(
     screen: tuple[MainWindow, FakeSession],
@@ -2302,8 +2330,10 @@ def test_multilingual_player_captions_fit_without_moving_camera_layout(
             assert window.batch_caption.accessibleName() == text(
                 "batch_input", language
             )
-            assert window.count_basis.isVisible()
-            assert window.count_basis.text() == text("channel_count_help", language)
+            assert window.summary_layout.count() == 2
+            assert window.metrics["channel_ng"][0].accessibleDescription() == text(
+                "channel_count_help", language
+            )
             assert window.batch_caption.geometry().bottom() < window.batch_label.y()
             assert window.summary.rect().contains(window.operation_group.geometry())
     assert window.bridge.application.snapshot() == before and not session.cycles
