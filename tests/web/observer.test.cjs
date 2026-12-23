@@ -134,7 +134,7 @@ test("configured order and authoritative channel statuses, without camera judgme
   h.value.cameras[0].channels[5].channel_id = 31;
   await h.start();
   assert.deepEqual(h.node("cameras").children.map(card => card.children[0].children[0].textContent), h.value.configured_camera_ids);
-  assert.equal(h.channel(0).attributes["aria-label"], "CH36 · NG · Technical ERROR");
+  assert.equal(h.channel(0).attributes["aria-label"], "CH36 · NG · Technical status · ERROR");
   assert.equal(h.channel(0).dataset.kind, "ng");
   assert.match(h.channel(0).className, /error/);
   assert.equal(h.connection(), "");
@@ -153,7 +153,7 @@ test("initial incomplete image stays neutral; matched pixels are reused for late
   h.value = h.snapshot(2);
   h.value.cameras[0].channels[0].business_status = "NG";
   await h.tick();
-  assert.equal(h.channel(0).attributes["aria-label"], "CH31 · NG · Technical SUCCESS");
+  assert.equal(h.channel(0).attributes["aria-label"], "CH31 · NG · Technical status · SUCCESS");
   assert.equal(h.channel(0).dataset.kind, "ng");
   const first = h.image(0).src;
   assert.equal(h.jpegCalls().length, 6);
@@ -241,9 +241,9 @@ test("stale publication and older revision cannot masquerade as current state", 
   assert.equal(h.jpegCalls().length, 6);
   h.now += 5500;  // The next poll takes the last accepted publication beyond six seconds.
   await h.tick();
-  assert.equal(h.connection(), "Stale observation"); h.neutral(0, "unavailable");
+  assert.equal(h.connection(), "Stale data"); h.neutral(0, "unavailable");
   h.value = h.snapshot(6, 20000);
-  await h.tick(); assert.equal(h.connection(), "Stale observation");
+  await h.tick(); assert.equal(h.connection(), "Stale data");
   h.neutral(0, "unavailable"); h.stop();
 });
 
@@ -259,7 +259,7 @@ for (const offset of [0, 30000, -30000]) {
     assert.equal(h.channel(0).dataset.kind, "ok"); // Exactly 6000 ms.
     h.now += 1500;
     await h.tick();
-    assert.equal(h.connection(), "Stale observation");
+    assert.equal(h.connection(), "Stale data");
     h.neutral(0, "unavailable");
     assert.equal(h.image(0), image);
     assert.equal(h.jpegCalls().length, 6);
@@ -284,7 +284,7 @@ test("wall-clock steps during a poll affect neither freshness nor the next poll 
   h.wallOffset = -7200000;
   h.now += 6000;
   await h.tick();
-  assert.equal(h.connection(), "Stale observation");
+  assert.equal(h.connection(), "Stale data");
   h.neutral(0, "unavailable");
   h.stop();
 });
@@ -301,7 +301,7 @@ test("a younger age on the same revision cannot move its deadline or revive it",
   await h.tick();
   h.neutral(0, "unavailable");
   await h.tick();
-  assert.equal(h.connection(), "Stale observation");
+  assert.equal(h.connection(), "Stale data");
   assert.equal(h.jpegCalls().length, 6);
   h.value = h.snapshot(1);
   h.value.publisher_id = "replacement";
@@ -317,7 +317,7 @@ test("absent or invalid publication ages cannot admit images or establish judgme
     const h = fixture();
     h.handler = () => h.response(200, h.value, age);
     await h.start();
-    assert.equal(h.connection(), "Stale observation", String(age));
+    assert.equal(h.connection(), "Stale data", String(age));
     assert.equal(h.jpegCalls().length, 0);
     h.neutral(0, "unavailable");
     h.value = h.snapshot(2);
@@ -337,7 +337,7 @@ test("snapshot transfer and JSON processing consume the remaining publication li
     return { ...response, json: async () => { h.now += 401; return response.json(); } };
   };
   await h.start();
-  assert.equal(h.connection(), "Stale observation");
+  assert.equal(h.connection(), "Stale data");
   assert.equal(h.jpegCalls().length, 0);
   assert.equal(h.urls.size, 0);
   h.stop();
@@ -366,7 +366,7 @@ test("expiry during JPEG decode discards the result and stops the serial queue",
   h.now += 11;
   held.resolve();
   await flush();
-  assert.equal(h.connection(), "Stale observation");
+  assert.equal(h.connection(), "Stale data");
   assert.equal(h.jpegCalls().length, 1);
   assert.equal(h.urls.size, 0);
   h.neutral(0, "unavailable");
@@ -481,7 +481,7 @@ test("normal header/cards are minimal; metadata and explanations remain API-only
   assert.doesNotMatch(html, /<h1|<dl>|id="(?:scope|state|cycle|time)(?:-label)?"|<button|<dialog/);
   const h = fixture(); await h.start();
   assert.equal(h.connection(), "");
-  assert.match(h.node("connection").attributes["aria-label"], /Observation connected/);
+  assert.match(h.node("connection").attributes["aria-label"], /Connected/);
   assert.equal(h.node("fault").hidden, true);
   for (const id of ["state", "cycle", "time", "scope"]) assert.equal(h.node(id), null);
   for (let camera = 0; camera < 6; camera++) {
@@ -502,7 +502,7 @@ test("six ordered SVG symbols preserve business state and independent ERROR", as
   for (let slot = 0; slot < 6; slot++) {
     const label = h.channel(0, slot);
     assert.equal(label.dataset.kind, states[slot][0].toLowerCase());
-    assert.equal(label.attributes["aria-label"], `CH${ids[slot]} · ${states[slot][0]} · Technical ${states[slot][1]}`);
+    assert.equal(label.attributes["aria-label"], `CH${ids[slot]} · ${states[slot][0]} · Technical status · ${states[slot][1]}`);
     assert.equal(label.title, `CH${ids[slot]}`);
     assert.equal(label.attributes.role, "img");
     assert.equal(label.className.includes(" error"), states[slot][1] === "ERROR");
@@ -551,7 +551,7 @@ test("retained and older-generation pixels have subtle indicators, not fresh jud
   for (const row of h.value.cameras) { row.image_status = "retained"; row.result_status = "stale"; row.channels = []; }
   await h.tick();
   assert.equal(h.image(0).src, original); assert.equal(h.jpegCalls().length, 6);
-  assert.equal(h.observation(0).attributes["aria-label"], "Stale observation");
+  assert.equal(h.observation(0).attributes["aria-label"], "Stale data");
   assert.equal(h.observation(0).title, undefined);
   assert.equal(h.node("connection").title, undefined);
   h.neutral(0, "unavailable"); h.stop();
@@ -564,20 +564,27 @@ test("authoritative FAULT stays separate from connection failure, including last
   assert.equal(h.node("fault").textContent, "Application fault");
   h.handler = () => { throw new Error("offline"); }; await h.tick();
   assert.equal(h.connection(), "Disconnected");
-  assert.equal(h.node("fault").textContent, "Application fault · last observed");
+  assert.equal(h.node("fault").textContent, "Last known state · Application fault");
   h.neutral(0, "unavailable");
   h.value = h.snapshot(2); h.value.application_state = "READY"; h.handler = () => h.response();
   await h.tick(); assert.equal(h.node("fault").hidden, true); h.stop();
 });
 
 test("localized feedback and icon states remain accessible without runtime titles", async () => {
-  const h = fixture("zh-CN"); await h.start();
-  assert.equal(h.connection(), ""); assert.match(h.node("connection").attributes["aria-label"], /观察已连接/);
-  assert.equal(h.channel(0).attributes["aria-label"], "CH31 · OK · 技术状态 SUCCESS");
+  const h = fixture("zh-CN");
+  h.value.cameras[0].channels[1] = { channel_id: 32, business_status: "NG", technical_status: "ERROR" };
+  h.value.cameras[0].channels[2] = { channel_id: 33, business_status: "UNKNOWN", technical_status: "DISABLED" };
+  await h.start();
+  assert.equal(h.context.document.title, "胶囊检测 · 监视页");
+  assert.equal(h.context.document.documentElement.lang, "zh");
+  assert.equal(h.connection(), ""); assert.equal(h.node("connection").attributes["aria-label"], "已连接");
+  assert.equal(h.channel(0, 1).attributes["aria-label"], "CH32 · NG · 技术异常（ERROR）");
+  assert.equal(h.channel(0, 2).attributes["aria-label"], "CH33 · UNKNOWN · 检测已停用（DISABLED）");
+  assert.equal(h.channel(0).attributes["aria-label"], "CH31 · OK · 执行成功（SUCCESS）");
   h.value = h.snapshot(2); h.value.application_state = "FAULT";
   await h.tick(); assert.equal(h.node("fault").textContent, "应用故障");
   h.handler = () => { throw new Error("offline"); }; await h.tick();
-  assert.equal(h.connection(), "连接中断"); assert.match(h.node("fault").textContent, /最后观察/);
+  assert.equal(h.connection(), "连接中断"); assert.equal(h.node("fault").textContent, "上次状态 · 应用故障");
   h.stop();
 });
 
@@ -666,10 +673,10 @@ test("network loss and stale observations keep pixels explicitly stale, then rec
   const h = fixture(); await h.start(); const image = h.image(0), url = image.src;
   h.handler = () => { throw new Error("offline"); }; await h.tick();
   assert.equal(h.image(0), image); assert.equal(image.src, url); assert.equal(image.hidden, false);
-  h.neutral(0, "unavailable"); assert.equal(h.observation(0).attributes["aria-label"], "Stale observation");
+  h.neutral(0, "unavailable"); assert.equal(h.observation(0).attributes["aria-label"], "Stale data");
   assert.equal(h.channel(0).attributes["aria-label"], "CH31 · Unavailable");
   h.handler = () => h.response(); h.value = h.snapshot(2, 10000); await h.tick();
-  assert.equal(h.connection(), "Stale observation"); assert.equal(h.image(0).src, url); h.neutral(0, "unavailable");
+  assert.equal(h.connection(), "Stale data"); assert.equal(h.image(0).src, url); h.neutral(0, "unavailable");
   h.value = h.snapshot(3); await h.tick();
   assert.equal(h.channel(0).dataset.kind, "ok"); assert.equal(h.jpegCalls().length, 6); h.stop();
 });
@@ -786,8 +793,8 @@ test("status appearing, wrapping and clearing refits the same camera images at a
   h.value.application_state = "FAULT";
   h.stamp(h.value, 20000);
   await h.tick();
-  assert.equal(h.connection(), "Stale observation");
-  assert.equal(h.node("fault").textContent, "Application fault · last observed");
+  assert.equal(h.connection(), "Stale data");
+  assert.equal(h.node("fault").textContent, "Last known state · Application fault");
   assert.equal(h.node("metrics").children, fields);
   h.resize(820, 850, 55);
   assert.equal(columns(), "repeat(3, minmax(0, 1fr))");
@@ -896,7 +903,7 @@ for(const missing of ["pending","410"]) {
         assert.equal(h.observation(0).hidden, true);
       }
     } while (h.now <= expiresAt);
-    h.neutral(0,"unavailable");assert.equal(h.observation(0).attributes["aria-label"],"Stale observation");assert.equal(h.channel(1).dataset.kind,"ok");
+    h.neutral(0,"unavailable");assert.equal(h.observation(0).attributes["aria-label"],"Stale data");assert.equal(h.channel(1).dataset.kind,"ok");
     assert.equal(h.timers.size, 1);
     h.value = h.snapshot(h.value.revision + 1);
     h.value.cameras[0].image_identity.sequence = 8;
@@ -915,7 +922,7 @@ test("authoritative invalidation and disconnect do not resurrect a quiet old res
   h.value=h.snapshot(4);await h.tick();assert.equal(h.channel(0).dataset.kind,"ok");
   h.handler=()=>{throw new Error("offline")};await h.tick();h.neutral(0,"unavailable");
   h.value=h.snapshot(5);h.value.cameras[0].result_status="pending";h.handler=()=>h.response();await h.tick();
-  h.neutral(0,"unavailable");assert.equal(h.image(0),image);assert.equal(h.observation(0).attributes["aria-label"],"Stale observation");h.stop();
+  h.neutral(0,"unavailable");assert.equal(h.image(0),image);assert.equal(h.observation(0).attributes["aria-label"],"Stale data");h.stop();
 });
 
 function fourCycle(h, revision = 1) {
@@ -930,6 +937,20 @@ function fourCycle(h, revision = 1) {
   }
   h.updateUrls();
 }
+test("four-cycle descriptions localize pending and distinguish stale data from a current fault", async () => {
+  const h = fixture("zh-CN"); fourCycle(h);
+  h.value.application_state = "FAULT";
+  await h.start();
+  assert.equal(h.channel(0).title, "CAM6 · CH31 · #11 OK · #12 NG · #13 EMPTY · #14 待定");
+  assert.equal(h.channel(0).getAttribute("aria-label"), h.channel(0).title);
+  h.stamp(h.value, 20000);
+  await h.tick();
+  assert.equal(h.connection(), "数据已过期");
+  assert.equal(h.node("fault").textContent, "上次状态 · 应用故障");
+  assert.equal(h.channel(0).title, "CAM6 · CH31 · #11 待定 · #12 待定 · #13 待定 · #14 待定");
+  h.stop();
+});
+
 test('four-cycle lamps survive blank fourth images and use independent group identity', async () => {
   const h = fixture(); fourCycle(h);
   const blank = h.value.cameras[0]; blank.image_identity = null; blank.image_url = null; blank.channels = []; blank.result_status = blank.image_status = 'unavailable';
@@ -937,13 +958,13 @@ test('four-cycle lamps survive blank fourth images and use independent group ide
   assert.equal(h.image(0).hidden, true);
   assert.equal(h.channel(0).dataset.kind, 'ok,ng,empty,pending');
   for (const [index, label] of h.indicators(0).entries()) {
-    const description = `CAM6 · CH${blank.group_channels[index].channel_id} · #11: ok; #12: ng; #13: empty; #14: pending`;
+    const description = `CAM6 · CH${blank.group_channels[index].channel_id} · #11 OK · #12 NG · #13 EMPTY · #14 Pending`;
     assert.equal(label.getAttribute('aria-label'), description);
     assert.equal(label.title, description);
     assert.deepEqual(label.children.map(lamp => lamp.className), ['lamp ok', 'lamp ng', 'lamp empty', 'lamp pending']);
   }
   assert.match(h.node('metrics').textContent, /Groups 2.*NG 24.*Group time 125 ms/);
-  assert.match(h.node('metrics').title, /first Cycle admission.*last required terminal result.*excluding later PLC attribution checks, writes and ACK/);
+  assert.match(h.node('metrics').title, /matched to the PLC counter.*first cycle is accepted.*last required result.*excludes later PLC counter checks, writes and ACK/);
   assert.equal(h.node('metrics').getAttribute('aria-description'), h.node('metrics').title);
   assert.equal(h.node('signals').hidden, false);
   assert.equal(h.channel(0).children.length, 4);
@@ -989,8 +1010,8 @@ test('rendered status occupies only its visible height above the camera grid', (
       const quiet = measure();
       get("signals").hidden = false;
       get("fault").hidden = false;
-      get("fault").textContent = "Application fault · last observed";
-      get("connection-text").textContent = "Stale observation";
+      get("fault").textContent = "Last known state · Application fault";
+      get("connection-text").textContent = "Stale data";
       const combined = measure();
       document.body.style.width = "390px";
       get("metrics").hidden = false;
@@ -1111,7 +1132,7 @@ test('new group progress retains the preceding fourth image identity', async () 
   await h.tick();
   assert.equal(h.image(0), image);
   assert.equal(image.alt, 'CAM6 · #14');
-  assert.match(h.channel(0).getAttribute('aria-label'), /#15: ng/);
+  assert.match(h.channel(0).getAttribute('aria-label'), /#15 NG/);
   h.stop();
 });
 
@@ -1123,8 +1144,8 @@ test('single-cycle group shows physical counters with ordinary single-result ind
   h.value.metrics = { batches: 1, ok: 30, ng: 4, empty: 2, duration_ms: 90 };
   await h.start();
   assert.equal(h.node('metrics').hidden, false);
-  assert.match(h.node('metrics').textContent, /组数 1.*NG 4.*组耗时 90 ms/);
-  assert.match(h.node('metrics').title, /PLC 计数器.*周期接纳.*最后一个所需结果.*写入和确认/);
+  assert.match(h.node('metrics').textContent, /检测组数 1.*NG 4.*组耗时 90 ms/);
+  assert.match(h.node('metrics').title, /匹配 PLC 计数器.*首个周期.*最后一个检测结果.*计数器核对、写入和确认/);
   assert.equal(h.channel(0).dataset.kind, 'ok');
   assert.equal(h.channel(0).children.length, 1);
   assert.notEqual(h.channel(0).children[0].className, 'lamp ok');

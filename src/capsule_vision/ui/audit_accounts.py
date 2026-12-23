@@ -22,6 +22,7 @@ from capsule_vision.localization.languages import Language
 from .direction import popup_below
 from .future_delivery import FutureDelivery
 from .image_tools import image_icon
+from .records_filters import set_filter_button_caption
 from .style import Style, theme_colors
 
 
@@ -169,18 +170,12 @@ class AuditAccounts(QPushButton):
             if self.selected
             else text("records_all_accounts", language)
         )
-        self.setFixedWidth(
-            min(
-                208,
-                max(Style.touch, self.fontMetrics().horizontalAdvance(caption) + 48),
-            )
+        set_filter_button_caption(
+            self,
+            text("records_user", language),
+            caption,
+            stored=self.selected is not None,
         )
-        visible = self.fontMetrics().elidedText(
-            caption, Qt.TextElideMode.ElideRight, self.width() - 48
-        )
-        self.setText(visible.replace("&", "&&"))
-        self.setToolTip(caption)
-        self.setAccessibleName(text("records_user", language) + " · " + caption)
         self.setIcon(image_icon("discover", theme_colors(self).primary))
         self.setIconSize(QSize(Style.icon, Style.icon))
         self.search.setPlaceholderText(text("records_find_account", language))

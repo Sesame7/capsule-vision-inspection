@@ -170,6 +170,12 @@ def _review_portable_alarms(window: HistoryReviewWindow, batch_id: str) -> None:
             "records_after_gap", language
         )
 
+        # Retained PLC records have two historical versions of this notice.
+        assert page.rows[2].event.state == "observed_recovered"
+        page.table.selectRow(2)
+        assert page.details.toPlainText() == text("records_after_gap", language)
+        page.table.selectRow(0)
+
     page.older.click()
     until(lambda: len(page.rows) == 3 and page.newer.isEnabled())
     assert page.rows[-1].cursor < first[-1].cursor
@@ -236,7 +242,7 @@ def test_open_image_button_opens_only_the_selected_cycle_and_camera_png(
         page.refresh()
         until(lambda: not page.busy)
         button = page.image_button
-        assert button.text() == button.accessibleName() == "打开图片"
+        assert button.text() == button.accessibleName() == "打开图像"
         assert button.menu() is None
         assert page.cycles.columnCount() == 6 and not button.isEnabled()
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
@@ -266,7 +272,7 @@ def test_open_image_button_opens_only_the_selected_cycle_and_camera_png(
         QTest.keyClick(viewer, Qt.Key.Key_Escape)
         assert page.image_dialog is None
         page.set_language("en")
-        assert button.text() == button.accessibleName() == "Open Image"
+        assert button.text() == button.accessibleName() == "Open image"
         page.channels.setCurrentCell(1, 4)
         button.setFocus()
         QTest.keyClick(button, Qt.Key.Key_Space)
@@ -669,7 +675,7 @@ def test_history_image_initial_geometry_fits_image_and_screen(
     pixels = QImage(*image_size, QImage.Format.Format_RGB32)
     color = QColor("#95a8bb")
     pixels.fill(color)
-    viewer = HistoryImageDialog(parent, pixels, (), "Archived Image", "CH08 · Scratch")
+    viewer = HistoryImageDialog(parent, pixels, (), "Archived image", "CH08 · Scratch")
     try:
         viewer.open()
         qapp.processEvents()

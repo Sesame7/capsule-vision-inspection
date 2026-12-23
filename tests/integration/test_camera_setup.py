@@ -1510,7 +1510,11 @@ def test_compact_icon_states_and_loop_click_preserve_configuration(
         == text("roi_apply", language)
     )
     assert not numeric_apply.icon().isNull() and numeric_apply.height() == Style.touch
-    assert numeric_apply.toolTip() == text("roi_set_rect", language)
+    assert (
+        numeric_apply.toolTip()
+        == numeric_apply.accessibleDescription()
+        == text("roi_set_rect", language)
+    )
     assert workspace.canvas.accessibleName() == text("roi_workspace", language)
     assert workspace.buttons["save"].text() == text("save", language)
     assert workspace.draft.definition == geometry

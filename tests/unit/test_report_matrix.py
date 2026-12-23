@@ -112,7 +112,7 @@ def test_matrix_pagination_and_numeric_columns(
     def record(canvas: Canvas, x: float, y: float, value: str) -> None:
         assert 0 <= y <= 596
         drawn.append(value)
-        if value == "Batch Total" or re.fullmatch(r"Run \d+", value):
+        if value == "Batch total" or re.fullmatch(r"Run \d+", value):
             row_labels.append(((canvas.getPageNumber(), y), value))
         if value == "Run":
             header_lines.append((canvas.getPageNumber(), y))
@@ -145,13 +145,13 @@ def test_matrix_pagination_and_numeric_columns(
         )
         write_pdf(data, tmp_path / "matrix.pdf")
         counts = Counter(drawn)
-        groups = counts["Batch Total"]
+        groups = counts["Batch total"]
         assert groups >= 1 and (groups > 1) is bool(extra)
         assert [p for p, _ in header_lines] == pages
         anchors = [x for x, _ in numeric_lines[header_lines[0]][:2]]
         for key in header_lines:
             assert numeric_lines[key][:2] == list(
-                zip(anchors, ("Inspected", "NG"), strict=True)
+                zip(anchors, ("Positions inspected", "NG"), strict=True)
             )
         for i in range(1, runs + 1):
             assert counts[f"Run {i}"] == groups
@@ -209,7 +209,7 @@ def test_matrix_literal_suffix_collisions_keep_distinct_columns(tmp_path: Path) 
         assert "Length (ViMo) (2)" in names.values()
         assert data.table().headers == (
             "Run",
-            "Inspected",
+            "Positions inspected",
             "NG",
             *names.values(),
         )
@@ -256,10 +256,10 @@ def test_zero_denominator_with_and_without_an_attributed_group(
             (0 if groups else None, 0),
             (0, 0),
         ]
-        assert defects.table().headers == ("Run", "Inspected", "NG")
+        assert defects.table().headers == ("Run", "Positions inspected", "NG")
         output = tmp_path / "empty-group.pdf"
         write_pdf(defects, output)
-        assert "Inspected" in pdf_text(output)
+        assert "Positions inspected" in pdf_text(output)
 
         db.execute("UPDATE meta SET scope='batch'")
         production = ReportData(db, "en", Event())

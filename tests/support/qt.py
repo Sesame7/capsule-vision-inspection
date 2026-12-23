@@ -49,6 +49,8 @@ def ensure_test_fonts() -> None:
             "LaoUIb.ttf",
             "LeelawUI.ttf",
             "LeelaUIb.ttf",
+            "mmrtext.ttf",
+            "mmrtextb.ttf",
             "malgun.ttf",
             "malgunbd.ttf",
         ):

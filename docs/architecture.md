@@ -163,6 +163,10 @@ Group totals count channel positions once. Per-Cycle, disabled reporting and
 Folder count occurrences. Preserve the effective basis through Stop, failed
 Start and reporting drafts. Confirmed Clear Statistics in READY without a
 named Batch clears only in-memory counters and indications.
+The Inspect page displays the current counting basis beside the totals. Batch
+records and Review always describe the stored group positions. Repeated
+inspections of the same capsule count separately in per-Cycle mode.
+[Operator terminology](terminology.md)
 
 Cycle, group, archive-link and alarm detail expire incrementally after 30 days.
 Keep Batch/Run identities, summaries, configuration and classification coverage.
@@ -193,12 +197,22 @@ dates, Batch and historic account or alarm category.
 Inspected = OK + NG, excluding EMPTY. Pass Rate = OK / Inspected, unavailable
 at zero. Defect classification requires all one or four group members. Count a
 final-NG position once per effective ViMo, Length or Color category. Categories
-can overlap. Missing coverage stays unavailable.
+can overlap. Missing coverage stays unavailable. Both reports explain the count
+basis and precautionary rejection. The Defect report also explains why the sum
+of category counts can differ from NG.
 
-Capture scope, session and language before the Save dialog (`zh` gives Simplified
-Chinese, all others English). A cancellable worker renders dated snapshots frozen
-independently by History and Audit. Omit credentials, internal IDs, endpoints,
-technical paths and hashes. Identify the exporting workstation. Production
+Capture scope, session and [report language](configuration.md#report-language)
+before opening Save. All four reports follow the current primary desktop
+language and otherwise use English. Use the same language for the suggested
+filename, PDF metadata, page headers, tables, notices and signature fields.
+Changing languages with Save open affects only subsequent exports.
+
+A cancellable worker renders dated snapshots frozen independently by History and
+Audit. Use the alarm names recorded with each event, including any matching site
+translation. Keep the distinction between PLC acknowledgement, matching readback,
+unknown execution and missing completion in every supported report language.
+Omit credentials, internal IDs, endpoints, technical paths and hashes.
+Identify the exporting workstation. Production
 keeps handwritten fields and shows only the latest verified personal review
 matching the exact business summary, independent of export time and language.
 

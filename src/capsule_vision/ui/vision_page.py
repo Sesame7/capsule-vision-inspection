@@ -924,6 +924,7 @@ class VisionPage(QWidget):
             text("roi_apply", language),
             button_width(apply, ("roi_apply",), language),
         )
+        apply.setAccessibleDescription(apply.toolTip())
         primary = self.buttons["save"]
         set_button_caption(
             primary,

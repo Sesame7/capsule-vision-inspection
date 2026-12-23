@@ -281,7 +281,9 @@ def test_global_reporting_state_and_communication_details(
             check(
                 "service_error", replace(live, phase_issue="late group"), colors.fault
             )
-            assert panel.feedback.text() == "late group"
+            feedback = f"{text('plc_group_sync_issue', language)}\nlate group"
+            assert panel.feedback.text() == panel.feedback.accessibleName() == feedback
+            assert feedback in window.event_label.accessibleDescription()
             assert "Web bind failed" in window.event_label.accessibleDescription()
             assert "late group" in window.event_label.accessibleDescription()
             check("service_off", report, colors.secondary)

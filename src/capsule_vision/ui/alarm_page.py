@@ -13,6 +13,7 @@ from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.configuration.alarm_definitions import CATEGORIES
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
+from capsule_vision.localization.record_text import COMMUNICATION_GAP_NOTES
 
 from .future_delivery import FutureDelivery
 from .history_event_table import (
@@ -103,7 +104,7 @@ class AlarmPage(HistoryEventTable):
                     5,
                 ),
                 ("alarm_state", state, state, 0),
-                ("batch_id", "DEV-LOT-F", "LOT-20261020-003", 3),
+                ("batch_input", "DEV-LOT-F", "LOT-20261020-003", 3),
             ),
         )
         self.table.setAccessibleName(text("alarm_history", language))
@@ -250,10 +251,10 @@ class AlarmPage(HistoryEventTable):
             text("alarm_" + event.state, self.language),
         ):
             note = ""
+        elif note in COMMUNICATION_GAP_NOTES:
+            note = text("records_after_gap", self.language)
         elif event.source == "application":
             note = record_reason(note, self.language)
-        elif note == "First observation after a communication gap":
-            note = text("records_after_gap", self.language)
         self.show_details(self.language, (("", note),))
 
     def dispose(self) -> None:

@@ -1,28 +1,24 @@
 """Paginated A4 production reports. The export worker owns this canvas."""
 
-import os
-from collections.abc import Mapping
 from datetime import datetime
-from functools import cache
 from itertools import zip_longest
 from pathlib import Path
-from typing import cast
 
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
+
+from capsule_vision.localization.languages import layout_direction
 
 from .audit_presentation import disclosed_business_text
 from .defect_records import Category
 from .inspection_summary import ReviewSignature, display_value
 from .report_content import AuditReportRow, ReportData, Table, Value
+from .report_fonts import base_font, draw_line, text_width, wrap_text
 from .report_identification import ExportIdentification
 
 type _WrappedRow = list[list[str]]
 
-_FONT = "CapsuleReportCJK"
 _MARGIN = 14 * mm
 _SIZE = 10.0
 _LINE = 14.0
@@ -41,12 +37,16 @@ def _matrix_columns(
     inspected, ng = data.positions.inspected, data.positions.channel_ng
     fixed = [
         144.0,
-        max(66.0, pdfmetrics.stringWidth(str(inspected), _FONT, _SIZE) + 2 * _PAD),
-        max(54.0, pdfmetrics.stringWidth(str(ng), _FONT, _SIZE) + 2 * _PAD),
+        max(
+            66.0,
+            text_width(str(inspected), _SIZE) + 2 * _PAD,
+            text_width(data.t("report_inspected"), _SIZE) + 2 * _PAD + 1,
+        ),
+        max(54.0, text_width(str(ng), _SIZE) + 2 * _PAD),
     ]
     available = body - sum(fixed)
     category_widths = {
-        key: max(68, min(118, pdfmetrics.stringWidth(name, _FONT, _SIZE) + 2 * _PAD))
+        key: max(68, min(118, text_width(name, _SIZE) + 2 * _PAD))
         for key, name in data.category_names().items()
     }
     if sum(category_widths.values()) <= available:
@@ -69,42 +69,8 @@ def _matrix_columns(
     return groups
 
 
-@cache
-def _glyphs() -> Mapping[int, int]:
-    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-    for path in (fonts / "Deng.ttf", fonts / "msyh.ttc", fonts / "simhei.ttf"):
-        if path.is_file():
-            # types-reportlab leaves the registry parameter untyped. Only pass a TTFont.
-            font = TTFont(_FONT, str(path))
-            pdfmetrics.registerFont(font)  # pyright: ignore[reportUnknownMemberType]
-            return cast(Mapping[int, int], font.face.charToGlyph)
-    raise ValueError(
-        "A Chinese TrueType font is required for PDF export (DengXian, Microsoft YaHei or SimHei)"
-    )
-
-
 def _wrap(value: Value, width: float, size: float) -> list[str]:
-    if value is None:
-        return ["—"]
-    msg = display_value(value)
-    lines: list[str] = []
-    glyphs = _glyphs()
-    for part in msg.splitlines() or [""]:
-        line = ""
-        for char in part:
-            if ord(char) not in glyphs:
-                raise ValueError(f"PDF font cannot display U+{ord(char):04X}")
-            if line and pdfmetrics.stringWidth(line + char, _FONT, size) > width:
-                cut = line.rfind(" ")
-                if cut > 0 and cut >= len(line) // 2:
-                    lines.append(line[:cut])
-                    line = line[cut + 1 :]
-                else:
-                    lines.append(line)
-                    line = ""
-            line += char
-        lines.append(line)
-    return lines
+    return wrap_text(display_value(value), width, size)
 
 
 def _band_height(cells: list[list[str]]) -> float:
@@ -115,18 +81,31 @@ class _Pages:
     def __init__(self, data: ReportData, path: Path, *, sample: bool = False):
         self.data = data
         self.sample = sample
+        self.rtl = layout_direction(data.language) == "rtl"
         self.width, self.height = landscape(A4)
         self.body = self.width - 2 * _MARGIN
         self.top = self.height - _MARGIN - 59
         self.identification = ExportIdentification.create()
         self.canvas = Canvas(
-            str(path), pagesize=(self.width, self.height), pageCompression=1
+            str(path),
+            pagesize=(self.width, self.height),
+            pageCompression=1,
+            lang=data.language,
         )
         self.title = data.title
         self.canvas.setTitle(self.title)
         self.canvas.setCreator("Capsule Vision Inspection")
         self.y = 0.0
         self.page()
+
+    def _x(self, x: float) -> float:
+        return self.width - x if self.rtl else x
+
+    def _line(
+        self, x: float, y: float, value: str, size: float, *, end: bool = False
+    ) -> None:
+        """Coordinates start at the reading edge. Keep source and table order logical."""
+        draw_line(self.canvas, self._x(x), y, value, size, right=self.rtl != end)
 
     def page(self) -> None:
         self.data.check()
@@ -140,12 +119,13 @@ class _Pages:
             c.translate(self.width / 2, self.height / 2)
             c.rotate(30)
             c.setFillColorRGB(0.5, 0.5, 0.5, alpha=0.12)
-            c.setFont(_FONT, 64)
+            c.setFont(base_font(), 64)
             c.drawCentredString(0, -22, "SAMPLE")
             c.restoreState()
         c.setFillColorRGB(0.38, 0.40, 0.43)
-        c.setFont(_FONT, 8.5)
-        c.drawString(_MARGIN, self.height - _MARGIN - 8.5, "Capsule Vision Inspection")
+        self._line(
+            _MARGIN, self.height - _MARGIN - 8.5, "Capsule Vision Inspection", 8.5
+        )
         for offset, key, value in (
             (
                 8.5,
@@ -154,14 +134,15 @@ class _Pages:
             ),
             (22, "report_reference", self.identification.reference),
         ):
-            c.drawRightString(
+            self._line(
                 self.width - _MARGIN,
                 self.height - _MARGIN - offset,
                 f"{self.data.t(key)}: {value}",
+                8.5,
+                end=True,
             )
         c.setFillColorRGB(0.16, 0.25, 0.34)
-        c.setFont(_FONT, 17)
-        c.drawString(_MARGIN, self.height - _MARGIN - 33, self.title)
+        self._line(_MARGIN, self.height - _MARGIN - 33, self.title, 17)
         c.setStrokeColorRGB(0.78, 0.80, 0.82)
         c.setLineWidth(0.5)
         c.line(_MARGIN, self.top + 14, self.width - _MARGIN, self.top + 14)
@@ -178,17 +159,16 @@ class _Pages:
         brand = "Capsule Vision Inspection"
         caption = brand + " · " + self.data.t("report_system_generated")
         size = 8.5
-        x = (self.width - pdfmetrics.stringWidth(caption, _FONT, size)) / 2
+        x = (self.width - text_width(caption, size)) / 2
         c.saveState()
-        c.setFont(_FONT, size)
         c.setFillColorRGB(0.38, 0.40, 0.43)
-        c.drawString(x, _MARGIN, caption)
+        draw_line(c, x, _MARGIN, caption, size)
         c.setStrokeColorRGB(0.66, 0.68, 0.70)
         c.setLineWidth(0.5)
         c.line(
             x,
             _MARGIN - 2.5,
-            x + pdfmetrics.stringWidth(brand, _FONT, size),
+            x + text_width(brand, size),
             _MARGIN - 2.5,
         )
         c.line(x - 6, _MARGIN - 2.5, x - 6, _MARGIN + 8.5)
@@ -206,18 +186,20 @@ class _Pages:
             c.setLineWidth(0.5)
             c.line(_MARGIN, _MARGIN + 13, self.width - _MARGIN, _MARGIN + 13)
             c.setFillColorRGB(0.38, 0.40, 0.43)
-            c.setFont(_FONT, 9)
-            c.drawString(
+            self._line(
                 _MARGIN,
                 _MARGIN,
                 f"{self.data.t('report_exported')}: {self.identification.exported.isoformat(' ', timespec='seconds')}",
+                9,
             )
             if number == 1:
                 self.issuance_mark()
-            c.drawRightString(
+            self._line(
                 self.width - _MARGIN,
                 _MARGIN,
                 self.data.t("report_page_total").format(page=number, total=total),
+                9,
+                end=True,
             )
             c.endForm()  # pyright: ignore[reportUnknownMemberType]
         self.data.check()
@@ -228,8 +210,7 @@ class _Pages:
             if self.y - size - 5 < _BOTTOM:
                 self.page()
             self.canvas.setFillColorRGB(0.12, 0.19, 0.23)
-            self.canvas.setFont(_FONT, size)
-            self.canvas.drawString(_MARGIN, self.y - size, line)
+            self._line(_MARGIN, self.y - size, line, size)
             self.y -= size + 5
         self.y -= gap
 
@@ -246,7 +227,7 @@ class _Pages:
             min(
                 group_width * 0.42,
                 max(
-                    (pdfmetrics.stringWidth(label, _FONT, _SIZE) for label, _ in group),
+                    (text_width(label, _SIZE) for label, _ in group),
                     default=0,
                 )
                 + 9,  # One point of tolerance avoids splitting an exact-width label.
@@ -273,10 +254,9 @@ class _Pages:
                 if self.y - _LINE < _BOTTOM:
                     self.page()
                 self.canvas.setFillColorRGB(0.18, 0.20, 0.23)
-                self.canvas.setFont(_FONT, _SIZE)
                 for x, lines in cells:
                     if line < len(lines):
-                        self.canvas.drawString(x, self.y - _SIZE, lines[line])
+                        self._line(x, self.y - _SIZE, lines[line], _SIZE)
                 self.y -= _LINE
             self.y -= 4
         self.y -= 8
@@ -302,14 +282,18 @@ class _Pages:
                 c.setFillColorRGB(0.97, 0.97, 0.98)
                 c.rect(_MARGIN, self.y - h, self.body, h, fill=1, stroke=0)
             c.setFillColorRGB(0.18, 0.20, 0.23)
-        c.setFont(_FONT, _SIZE)
         x = _MARGIN
         for column, (width, lines) in enumerate(zip(widths, cells, strict=True)):
             for i, line in enumerate(lines):
-                if column in numeric:
-                    c.drawRightString(x + width - _PAD, self.y - 13 - i * _LINE, line)
-                else:
-                    c.drawString(x + _PAD, self.y - 13 - i * _LINE, line)
+                # Keep numbers physically right aligned in either direction.
+                end = column in numeric and not self.rtl
+                self._line(
+                    x + (width - _PAD if end else _PAD),
+                    self.y - 13 - i * _LINE,
+                    line,
+                    _SIZE,
+                    end=end,
+                )
             x += width
         self.y -= h
         if separator:
@@ -336,8 +320,7 @@ class _Pages:
 
         def heading() -> None:
             self.canvas.setFillColorRGB(0.15, 0.31, 0.39)
-            self.canvas.setFont(_FONT, 12)
-            self.canvas.drawString(_MARGIN, self.y - 12, table.title)
+            self._line(_MARGIN, self.y - 12, table.title, 12)
             self.y -= 21
             self.band(headers, widths, head=True, numeric=table.numeric_columns)
 
@@ -436,7 +419,6 @@ class _Pages:
             self.page()
         c = self.canvas
         width = (self.body - 36) / 2
-        c.setFont(_FONT, _SIZE)
         c.setFillColorRGB(0.18, 0.20, 0.23)
         c.setStrokeColorRGB(0.65, 0.67, 0.70)
         for i, key in enumerate(("customer_prepared", "customer_reviewed")):
@@ -446,9 +428,14 @@ class _Pages:
                 (26, caption),
                 (62, self.data.t("report_signature_date")),
             ):
-                c.drawString(x, self.y - offset, label)
-                start = x + pdfmetrics.stringWidth(label, _FONT, _SIZE) + 10
-                c.line(start, self.y - offset - 2, x + width, self.y - offset - 2)
+                self._line(x, self.y - offset, label, _SIZE)
+                start = x + text_width(label, _SIZE) + 10
+                c.line(
+                    self._x(start),
+                    self.y - offset - 2,
+                    self._x(x + width),
+                    self.y - offset - 2,
+                )
         self.y -= 84
 
 
@@ -460,10 +447,12 @@ def write_pdf(
     review: ReviewSignature | None = None,
 ) -> None:
     """Render a report; sample marking is an explicit engineering-only opt-in."""
-    _glyphs()
     pages = _Pages(data, path, sample=sample)
     pages.summary()
+    if data.scope in ("batch", "defects"):
+        pages.paragraph(data.t("customer_count_basis"), gap=4)
     if data.scope == "defects":
+        pages.paragraph(data.t("customer_category_overlap"), gap=4)
         for i, (keys, widths) in enumerate(_matrix_columns(data, pages.body)):
             if i:
                 pages.page()

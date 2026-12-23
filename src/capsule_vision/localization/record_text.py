@@ -3,7 +3,14 @@
 import re
 
 from .catalog import text
-from .languages import Language
+from .languages import PRIMARY_LANGUAGES, Language
+
+# Both phrases occur in retained alarm records. Match them exactly to
+# preserve notes entered by the customer.
+COMMUNICATION_GAP_NOTES = (
+    "First observation after a communication gap",
+    "First valid observation after a communication gap",
+)
 
 _TECHNICAL_TOKEN = re.compile(
     r"[a-z][a-z0-9_.+-]*://|[0-9a-f]{32,}|"
@@ -24,7 +31,10 @@ def record_reason(value: str, language: Language) -> str:
     reasons = {
         "ConfigurationError": "records_config_error",
         "ConfigurationIOError": "records_config_io",
-        "TimeoutError": "short_timeout",
+        # Distinguish an elapsed timeout from the editable duration label.
+        "TimeoutError": "record_timeout"
+        if language in PRIMARY_LANGUAGES
+        else "short_timeout",
     }
     stages = {
         "startup": "startup_error",

@@ -6,10 +6,9 @@ import secrets
 import sys
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
 from uuid import UUID
 
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import PRIMARY_LANGUAGES, Language
 
 
 def workstation_label() -> str | None:
@@ -57,8 +56,9 @@ class ExportIdentification:
         return cls(exported, workstation_label(), reference)
 
 
-def pdf_language(ui_language: Language) -> Literal["zh", "en"]:
-    return "zh" if ui_language == "zh" else "en"
+def pdf_language(ui_language: Language) -> Language:
+    """Choose one language for both the suggested filename and the complete report."""
+    return ui_language if ui_language in PRIMARY_LANGUAGES else "en"
 
 
 def suggested_report_filename(

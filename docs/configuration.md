@@ -34,6 +34,69 @@ shows a Chinese fallback and blocks preference writes pending repair. Match all
 including region and script. Optional text falls back to English. Preserve user
 names, labels, codes and paths. [Coverage](../tests/unit/test_localization.py)
 
+### Language support
+
+The [language lists](../src/capsule_vision/localization/languages.py) set
+maintenance priorities based on international use and likely demand at equipment
+sites. Primary languages serve broad international or industrial markets.
+Regional languages receive additional review for specific destinations.
+Basic languages keep the shared workflows available with less specialist review.
+Revisit these priorities when a site needs a language for regular operation.
+
+The tiers leave the desktop selector, saved codes and desktop fallback unchanged.
+All three tiers include the same 800 maintained desktop strings. These cover
+operator actions, recovery, NG filtering, on-screen Batch review, signing
+feedback and configuration Audit details. Keep text shown in the desktop
+translated even when the same key also appears in an exported file.
+
+| Tier | Language codes | Maintenance and validation |
+| --- | --- | --- |
+| Primary (18) | zh, en, zh-TW, es, fr, de, pt-BR, pt-PT, ru, ar, ja, ko, it, hi, id, tr, vi, th | Prioritize new workflows, terminology review and layout fixes. Check the review dialog in both themes. |
+| Regional (30) | nl, pl, uk, ro, cs, hu, sv, da, fi, nb, sk, bg, hr, sr-Latn, el, ms, fil, sw, bn, ta, te, mr, ne, km, kk, uz, fa, ur, he, my | Prioritize workflows used at the destination site. Check the review dialog in one theme and expand testing for local deployments. |
+| Basic (23) | si, am, lt, lv, et, sl, sq, ca, af, zu, ha, mn, so, tk, tg, az-Latn, mg, ky, ka, hy, ti, lzh, lo | Retain current translations and check the shared catalog and NG filter. Additional specialist terminology and visual review can follow demand. |
+
+Use the [operator glossary](terminology.md) for recurring terms and the
+[terminology checks](../tests/unit/test_terminology.py) for all 71 languages.
+Check placeholders, technical codes and operational distinctions.
+Keep regional vocabulary separate. [Field validation](field-ui-validation.md#native-screenshots-and-geometry)
+covers the installed fonts and display scaling. Before delivery, review new
+terminology with speakers familiar with the equipment.
+
+### Report language
+
+[Production, Defect, Audit and Alarm PDFs](architecture.md#manual-reports)
+follow the desktop language at the start of export. All 18 primary languages
+have dedicated wording. Regional and basic languages export in English. This
+also applies to the suggested filename. To export in another language, switch
+the desktop language before opening Save. There is no separate PDF preference.
+[Export coverage](../tests/unit/test_report_languages.py)
+
+[Alarm definitions](#alarm-definitions) accept site translations. Reports use
+the event’s original Simplified Chinese name for `zh`, otherwise the name stored
+for the exact report language or the recorded English name. This works with
+older bilingual histories. Built-in application faults have translated captions.
+Protocol tokens, stored Model labels, account names and recorded business values
+keep their original form. The read-only Web observer continues to use the
+browser’s Chinese or English presentation.
+
+### PDF fonts
+
+Before deployment, [sync the locked dependencies](../README.md#installation)
+and export a sample with representative product names, labels and reviewer names.
+The [PDF renderer](../src/capsule_vision/application/report_fonts.py) embeds
+subsets of installed Windows fonts. Its base font is DengXian, Microsoft YaHei,
+SimHei or SimSun when available. Systems without Chinese fonts can use Segoe UI,
+Arial or Tahoma as a base when the required characters are available.
+For other scripts it can use fonts such as Malgun Gothic for
+Korean, Segoe UI for Vietnamese and Arabic, Leelawadee UI for Thai and Nirmala UI
+for Indic scripts. All four reports support mixed scripts. Arabic pages mirror
+the layout, keeping dates, offsets and register values in their recorded order.
+If a required character has no supported font, export stops and any existing
+destination file is preserved. The operator sees a localized font error.
+When available, the technical details include the Unicode code points of the
+unsupported character or cluster. Check the report station's installed fonts
+and restart the application after installing a missing font.
+
 ## PDF certification
 
 Each export reads `%ProgramData%\Capsule Vision Inspection\pdf-signing.json`.

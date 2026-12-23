@@ -17,7 +17,9 @@ dependencies = [
     "pyHanko>=0.38.2,<0.39",
     "pyhanko-certvalidator>=0.33.1,<0.34",
     "PySide6>=6.11,<7",
-    "reportlab>=4.4.9,<5",
+    "python-bidi>=0.6.6,<0.7",
+    "regex>=2025.11.3",
+    "reportlab[shaping]>=4.5.1,<5",
 ]
 
 [dependency-groups]

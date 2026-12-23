@@ -344,7 +344,9 @@ class NgCapsulesPage(HistoryEventTable):
         self.sort_button.clicked.connect(self._open_sort)
         self.sort_menu.triggered.connect(self._choose_sort)
         self.mode = CapsuleFilter.NG
+        self.kind.setMaximumWidth(340)
         self.kind.currentIndexChanged.connect(self._change_filter)
+        self.kind.currentTextChanged.connect(self._filter_description)
         root = self.layout()
         assert isinstance(root, QVBoxLayout)
         position = root.indexOf(self.table)
@@ -373,13 +375,16 @@ class NgCapsulesPage(HistoryEventTable):
             self.kind.clear()
             for label, mode in (
                 ("NG", CapsuleFilter.NG),
-                (text("capsule_filtered", language), CapsuleFilter.FILTERED),
+                (
+                    f"{text('capsule_filtered', language)} ({technical_run('OK', language)})",
+                    CapsuleFilter.FILTERED,
+                ),
                 (text("export_all", language), CapsuleFilter.ALL),
             ):
                 self.kind.addItem(label, mode.value)
             self.kind.setCurrentIndex(self.kind.findData(self.mode.value))
         self.kind.setAccessibleName(text("history_result", language))
-        self.kind.setToolTip(self.kind.currentText())
+        self._filter_description()
         self.table.setAccessibleName(text("records_ng_capsules", language))
         for idx, row in enumerate(self._page.rows):
             if row.filtered and (item := self.table.item(idx, 3)):
@@ -395,7 +400,7 @@ class NgCapsulesPage(HistoryEventTable):
             self.language,
             (
                 ("short_time", "12-31 23:59:59.999", "12-31 23:59:59.999", 0),
-                ("batch_id", "LOT-26", "LOT-20261020-003", 4),
+                ("batch_input", "LOT-26", "LOT-20261020-003", 4),
                 ("page_recipe", "Test", "黄色胶囊-规格B-灯检方案", 6),
                 ("history_channel", channel_sample, channel_sample, 0),
                 ("history_group", "999999", "999999", 0),
@@ -488,6 +493,16 @@ class NgCapsulesPage(HistoryEventTable):
         if reset or self.sort_menu.isVisible():
             self._sort_items()
         return reset
+
+    def _filter_description(self) -> None:
+        description = self.kind.currentText()
+        if self.mode == CapsuleFilter.ALL:
+            filtered = self.kind.itemText(
+                self.kind.findData(CapsuleFilter.FILTERED.value)
+            )
+            description = f"{description} · NG + {filtered}"
+        self.kind.setToolTip(description)
+        self.kind.setAccessibleDescription(description)
 
     def _change_filter(self) -> None:
         self.mode = CapsuleFilter(self.kind.currentData())

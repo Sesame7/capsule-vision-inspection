@@ -152,6 +152,89 @@ LANGUAGES: tuple[Language, ...] = (
 )
 
 
+# Maintenance and validation priorities. Primary languages also have PDF reports.
+# The desktop selector and saved preference codes are independent of the tiers.
+PRIMARY_LANGUAGES: tuple[Language, ...] = (
+    "zh",
+    "en",
+    "zh-TW",
+    "es",
+    "fr",
+    "de",
+    "pt-BR",
+    "pt-PT",
+    "ru",
+    "ar",
+    "ja",
+    "ko",
+    "it",
+    "hi",
+    "id",
+    "tr",
+    "vi",
+    "th",
+)
+
+REGIONAL_LANGUAGES: tuple[Language, ...] = (
+    "nl",
+    "pl",
+    "uk",
+    "ro",
+    "cs",
+    "hu",
+    "sv",
+    "da",
+    "fi",
+    "nb",
+    "sk",
+    "bg",
+    "hr",
+    "sr-Latn",
+    "el",
+    "ms",
+    "fil",
+    "sw",
+    "bn",
+    "ta",
+    "te",
+    "mr",
+    "ne",
+    "km",
+    "kk",
+    "uz",
+    "fa",
+    "ur",
+    "he",
+    "my",
+)
+
+BASIC_LANGUAGES: tuple[Language, ...] = (
+    "si",
+    "am",
+    "lt",
+    "lv",
+    "et",
+    "sl",
+    "sq",
+    "ca",
+    "af",
+    "zu",
+    "ha",
+    "mn",
+    "so",
+    "tk",
+    "tg",
+    "az-Latn",
+    "mg",
+    "ky",
+    "ka",
+    "hy",
+    "ti",
+    "lzh",
+    "lo",
+)
+
+
 type LayoutDirection = Literal["ltr", "rtl"]
 
 # Direction metadata alone never admits a code to preferences or the selector.

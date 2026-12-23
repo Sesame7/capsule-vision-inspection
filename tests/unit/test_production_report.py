@@ -189,10 +189,11 @@ def test_expiry_interruption_and_empty_batch_do_not_invent_detail(
             ).result(WAIT)
         )
         assert (
-            "Batch Production Report" in empty_text
-            and "Production statistics unavailable" in empty_text
+            text("customer_batch", "ja") in empty_text
+            and text("customer_statistics_unavailable", "ja") in empty_text
         )
-        assert "Batch Total" in empty_text and "Run 1" not in empty_text
+        assert text("customer_batch_total", "ja") in empty_text
+        assert f"{text('export_run', 'ja')} 1" not in empty_text
         assert empty_text.count("—") == 4
         empty_matrix = pdf_text(
             app.export_report(
@@ -201,8 +202,8 @@ def test_expiry_interruption_and_empty_batch_do_not_invent_detail(
                 "en",
             ).result(WAIT)
         )
-        assert "Batch Total" in empty_matrix and "Run 1" not in empty_matrix
-        assert "Inspected" in empty_matrix and empty_matrix.count("—") == 2
+        assert "Batch total" in empty_matrix and "Run 1" not in empty_matrix
+        assert "Positions inspected" in empty_matrix and empty_matrix.count("—") == 2
         expired = pdf_text(
             app.export_report(
                 ReportRequest("batch", batch=batch.uuid), tmp_path / "expired.pdf", "en"
@@ -210,7 +211,7 @@ def test_expiry_interruption_and_empty_batch_do_not_invent_detail(
         )
         assert "20.00%" in expired and "First inspection" in expired
         assert (
-            "Interrupted: 1 Runs" in expired and "Records may be incomplete" in expired
+            "Interrupted runs: 1" in expired and "Records may be incomplete" in expired
         )
     finally:
         close(app)
@@ -427,7 +428,7 @@ def test_high_volume_report_length_business_fields_and_entire_batch_scope(
                     assert list(table.rows) == [total, run]
                     assert total[4:] == run[4:] and run[2] is None
                     assert run[0] == "Run 1 · In progress"
-                    assert "Batch Total" in body and "Run 1 · In progress" in body
+                    assert "Batch total" in body and "Run 1 · In progress" in body
                     assert dict(summary.field_groups()[1])[
                         "Latest inspection"
                     ] == datetime.fromtimestamp(now + group * 4 + 4)

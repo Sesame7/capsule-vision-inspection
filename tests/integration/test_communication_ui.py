@@ -259,9 +259,9 @@ def test_manual_watch_failure_preserves_last_read_without_claiming_auto_stopped(
     assert page.read_watch_once()
     until(lambda: not page.busy)
     assert page.watch_status.text().startswith(
-        "Watch read failed · FINS transport error"
+        "Could not read watch group · FINS transport error"
     )
-    assert "auto refresh" not in page.watch_status.text()
+    assert "automatic refresh" not in page.watch_status.text().casefold()
     assert "Last successful read" in page.watch_status.text()
     assert page.watch_status.isVisible()
     assert not page.watch_auto.isChecked()
@@ -634,7 +634,7 @@ def test_effective_target_follows_diagnostic_drafts_and_discard(
     page.timeout.setValue(0.5)
     assert page.manual_endpoint.isVisible()
     assert (
-        "Effective target · FINS/UDP · 127.0.0.1:9600 · Timeout 1 s"
+        "Target in use · FINS/UDP · 127.0.0.1:9600 · Timeout 1 s"
         == page.manual_endpoint.text()
     )
     page.timeout.setValue(1)

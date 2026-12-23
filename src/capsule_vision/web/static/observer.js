@@ -3,23 +3,28 @@
   "use strict";
   const zh = navigator.language.toLowerCase().startsWith("zh");
   const words = {
-    connected: ["Observation connected", "观察已连接"], lost: ["Disconnected", "连接中断"],
-    stale: ["Stale observation", "观察已过期"], unavailable: ["Unavailable", "暂无观察"],
-    waiting: ["Waiting", "等待中"], missing: ["Image unavailable", "暂无图像"],
-    empty: ["No configured cameras", "暂无已配置相机"],
-    retained: ["Retained image", "保留图像"], fault: ["Application fault", "应用故障"],
-    last: ["last observed", "最后观察"],
-    slot: ["Slot", "槽位"], technical: ["Technical", "技术状态"],
-    groups: ["Groups", "组数"], duration: ["Group time", "组耗时"],
+    title: ["Capsule Vision Inspection Observer", "胶囊检测 · 监视页"],
+    connected: ["Connected", "已连接"], lost: ["Disconnected", "连接中断"],
+    stale: ["Stale data", "数据已过期"], unavailable: ["Unavailable", "暂无数据"],
+    waiting: ["Waiting for data", "等待数据"], missing: ["Image unavailable", "暂无图像"],
+    empty: ["No cameras configured", "尚未配置相机"],
+    retained: ["Retained image", "上次保留的图像"], fault: ["Application fault", "应用故障"],
+    lastFault: ["Last known state · Application fault", "上次状态 · 应用故障"],
+    slot: ["Slot", "槽位"], pending: ["Pending", "待定"],
+    SUCCESS: ["Technical status · SUCCESS", "执行成功（SUCCESS）"],
+    ERROR: ["Technical status · ERROR", "技术异常（ERROR）"],
+    DISABLED: ["Technical status · DISABLED", "检测已停用（DISABLED）"],
+    groups: ["Groups", "检测组数"], duration: ["Group time", "组耗时"],
     groupMetrics: ["PLC group metrics", "PLC 检测组统计"],
     groupHelp: [
-      "Completed inspection groups attributable to a PLC counter. Group time runs from first Cycle admission to the last required terminal result for an eligible group, excluding later PLC attribution checks, writes and ACK.",
-      "已完成且可归属到 PLC 计数器的检测组数。符合条件的组从首个周期接纳计时至最后一个所需结果完成，不含后续 PLC 归属检查、写入和确认。",
+      "Completed inspection groups matched to the PLC counter. Timing starts when the first cycle is accepted and ends with the last required result. It excludes later PLC counter checks, writes and ACK.",
+      "只统计已完成且匹配 PLC 计数器的检测组。组耗时从首个周期开始计时，到组内最后一个检测结果完成为止，不含后续 PLC 计数器核对、写入和确认时间。",
     ],
   };
   const t = key => words[key][zh ? 1 : 0];
   const element = id => document.getElementById(id);
   document.documentElement.lang = zh ? "zh" : "en";
+  document.title = t("title");
   const symbols = {
     ok: "M5 12l4 4L19 6", ng: "M6 6l12 12M18 6L6 18", empty: "M6 6h12v12H6z",
     unknown: "M12 3L22 21H2zM12 9v5M12 17v.1",
@@ -66,7 +71,7 @@
     const fault = element("fault");
     const hidden = latest?.application_state !== "FAULT";
     if (fault.hidden !== hidden) fault.hidden = hidden;
-    const detail = `${t("fault")}${["lost", "stale", "waiting"].includes(key) ? ` · ${t("last")}` : ""}`;
+    const detail = t(["lost", "stale", "waiting"].includes(key) ? "lastFault" : "fault");
     if (fault.textContent !== detail) fault.textContent = detail;
     const quiet = !caption && fault.hidden && element("metrics").hidden;
     if (element("signals").hidden !== quiet) element("signals").hidden = quiet;
@@ -87,7 +92,7 @@
       if (label.className !== className) label.className = className;
       if (label.dataset.kind !== kind) { label.replaceChildren(icon(kind)); label.dataset.kind = kind; }
       const identity = label.dataset.channelId ? `CH${label.dataset.channelId.padStart(2, "0")}` : `${card.id} · ${t("slot")} ${slot + 1}`;
-      described(label, `${identity} · ${neutral || !channel ? t(neutral ?? "unavailable") : `${business} · ${t("technical")} ${channel.technical_status}`}`);
+      described(label, `${identity} · ${neutral || !channel ? t(neutral ?? "unavailable") : `${business} · ${t(channel.technical_status)}`}`);
       if (label.title !== identity) label.title = identity;
     }
   }
@@ -197,7 +202,11 @@
       const label = card.channels.children[slot], row = rows[slot];
       const states = row.states.map(state => neutral ? "pending" : state);
       const identity = `${card.id} · CH${row.channel_id}`;
-      const description = `${identity} · ${states.map((state, index) => `#${card.cycles[index] ?? "—"}: ${state}`).join("; ")}`;
+      const results = states.map((state, index) => {
+        const result = state === "pending" ? t("pending") : state.toUpperCase();
+        return `#${card.cycles[index] ?? "—"} ${result}`;
+      });
+      const description = [identity, ...results].join(" · ");
       label.className = "channel group";
       label.dataset.channelId = String(row.channel_id);
       const signature = states.join(",");

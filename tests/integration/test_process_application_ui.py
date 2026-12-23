@@ -120,6 +120,10 @@ def test_failure_preserves_save_then_same_id_selection_recovers(
             "process_apply_required", window.language
         )
         assert picker.feedback and picker.feedback[0] == "process_apply_failed"
+        failure = text("process_apply_failed", window.language)
+        assert failure in picker.recipes.toolTip()
+        assert failure in picker.recipes.accessibleName()
+        assert failure in window.event_label.accessibleName()
         assert "Machine running" in picker.recipes.toolTip()
         assert "Machine running" not in window.recipe_page.status.toolTip()
         assert not window.buttons["operation"].isEnabled()

@@ -42,7 +42,7 @@ from capsule_vision.application.ng_capsules import (
 )
 from capsule_vision.inference import BoundingRect
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import LANGUAGES, Language
 from capsule_vision.ui import ng_capsule_images
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
@@ -346,7 +346,7 @@ def test_portable_native_pixels_boxes_and_unavailable_members(
                 assert cell.toolTip() in page.table.accessibleDescription()
             assert "execution failed" in cells[3].toolTip()
             for i, caption in enumerate(
-                ("Time", "Batch", "Recipe", "Channel", "Group")
+                ("Time", "Batch ID", "Recipe", "Channel", "Group")
             ):
                 heading = page.table.horizontalHeaderItem(i)
                 assert heading is not None and heading.text() == caption
@@ -548,6 +548,29 @@ def test_guest_normal_records_reads_only_capsule_projection(
         delivery.detach()
 
 
+def test_all_capsule_filter_follows_language_and_preserves_selection(
+    qapp: QApplication,
+) -> None:
+    page = NgCapsulesPage(None)
+    try:
+        page.kind.setCurrentIndex(page.kind.findData(CapsuleFilter.ALL.value))
+        for language in LANGUAGES:
+            page.set_language(language)
+            assert page.kind.currentData() == CapsuleFilter.ALL.value
+            caption = text("export_all", language)
+            assert page.kind.currentText() == caption
+            filtered = page.kind.itemText(
+                page.kind.findData(CapsuleFilter.FILTERED.value)
+            )
+            assert text("capsule_filtered", language) in filtered and "OK" in filtered
+            assert page.kind.toolTip() == page.kind.accessibleDescription()
+            assert filtered in page.kind.toolTip() and "NG" in page.kind.toolTip()
+            assert page.kind.accessibleName() == text("history_result", language)
+    finally:
+        page.dispose()
+        delete_widget(page)
+
+
 def test_filtered_capsule_selection_overlay_and_export_in_both_workspaces(
     qapp: QApplication, tmp_path: Path
 ) -> None:
@@ -556,7 +579,11 @@ def test_filtered_capsule_selection_overlay_and_export_in_both_workspaces(
 
     def select_filtered(page: NgCapsulesPage) -> None:
         page.set_language("en")
-        assert [page.kind.itemText(i) for i in range(3)] == ["NG", "Filtered", "All"]
+        assert [page.kind.itemText(i) for i in range(3)] == [
+            "NG",
+            "Area filter (OK)",
+            "All",
+        ]
         choose_area(page, "Edge", 41)
         page.kind.setCurrentIndex(page.kind.findData(CapsuleFilter.FILTERED.value))
         cell, _, missing, _ = page.gallery.cells
@@ -572,7 +599,7 @@ def test_filtered_capsule_selection_overlay_and_export_in_both_workspaces(
             (rect, "Hair · 17 px²"),
         )
         assert missing.image.isNull() and not missing.overlays
-        assert "Filtered · Hair · 17 px²" in missing.accessibleDescription()
+        assert "Area filter · Hair · 17 px²" in missing.accessibleDescription()
         assert "Result · OK" in cell.toolTip()
         assert not page.gallery.next.isEnabled()
 

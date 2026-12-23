@@ -18,7 +18,6 @@ from .audit_report import AuditReportRequest
 from .audit_report import capture as capture_audit
 from .history import ProductionHistory
 from .identity import LocalIdentity
-from .report_identification import pdf_language
 from .report_scope import ReportRequest
 
 
@@ -73,7 +72,7 @@ def write_report(
                     from .report_content import ReportData
                     from .report_pdf import write_pdf
 
-                    data = ReportData(db, pdf_language(language), cancel)
+                    data = ReportData(db, language, cancel)
                     signature = None
                     if data.summary is not None and identity is not None:
                         try:

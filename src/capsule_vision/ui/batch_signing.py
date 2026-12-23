@@ -1,5 +1,7 @@
 """Review exactly one frozen Production report and explicitly sign it."""
 
+from datetime import datetime
+
 from PySide6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
@@ -7,6 +9,7 @@ from PySide6.QtCore import (
     Qt,
     Slot,
 )
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -29,14 +32,35 @@ from capsule_vision.application.inspection_summary import (
     HEADERS,
     InspectionSummary,
     ReviewSignature,
+    Value,
     display_value,
 )
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
+from .direction import technical_columns, technical_run
 from .future_delivery import FutureDelivery
 from .identity_controls import identity_feedback
 from .style import Style
+
+
+def position_count_hint(language: Language) -> str:
+    """Batch totals use completed group positions even in per-cycle display mode."""
+    formula = technical_run("OK + NG", language)
+    return f"{text('report_inspected', language)} = {formula} · {text('pilot_channels_help', language)}"
+
+
+def _wrapped_heading(caption: str, metrics: QFontMetrics) -> str:
+    """Split at one word boundary, keeping the two lines as even as possible."""
+    options = (
+        (caption[:i], caption[i + 1 :]) for i, char in enumerate(caption) if char == " "
+    )
+    lines = min(
+        options,
+        key=lambda pair: max(metrics.horizontalAdvance(line) for line in pair),
+        default=(caption,),
+    )
+    return "\n".join(lines)
 
 
 class _SummaryRows(QAbstractTableModel):
@@ -46,6 +70,16 @@ class _SummaryRows(QAbstractTableModel):
         super().__init__(table)
         self.summary = summary
         self.language: Language = language
+        self.headings = [text(key, language) for key in HEADERS]
+
+    def wrap_headings(self, metrics: QFontMetrics, widths: list[int]) -> None:
+        # The first column must accommodate the run outcome and any warning.
+        # Wrapping the longer account and result headings saves more space.
+        for column in (3, 4, 7):
+            label = self.headings[column]
+            if metrics.horizontalAdvance(label) > widths[column]:
+                self.headings[column] = _wrapped_heading(label, metrics)
+        self.headerDataChanged.emit(Qt.Orientation.Horizontal, 3, 7)
 
     def rowCount(
         self, parent: QModelIndex | QPersistentModelIndex | None = None
@@ -86,10 +120,11 @@ class _SummaryRows(QAbstractTableModel):
         orientation: Qt.Orientation,
         role: int = Qt.ItemDataRole.DisplayRole,
     ) -> object:
-        if (
-            orientation == Qt.Orientation.Horizontal
-            and role == Qt.ItemDataRole.DisplayRole
-        ):
+        if orientation != Qt.Orientation.Horizontal or not 0 <= section < len(HEADERS):
+            return None
+        if role == Qt.ItemDataRole.DisplayRole:
+            return self.headings[section]
+        if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
             return text(HEADERS[section], self.language)
         return None
 
@@ -111,7 +146,6 @@ class BatchSigningDialog(QDialog):
         self.busy = False
         self.setWindowTitle(text("batch_review_action", language))
         available = self.screen().availableGeometry().size()
-        self.resize(min(980, available.width() - 24), min(650, available.height() - 64))
         self.delivery = FutureDelivery()
         self.delivery.connect(self, self._completed)
         self.finished.connect(self.delivery.detach)
@@ -131,10 +165,19 @@ class BatchSigningDialog(QDialog):
         left, right = summary.field_groups(language)
         information = QHBoxLayout()
         layout.addLayout(information)
+
+        def detail(value: Value) -> str:
+            caption = display_value(value)
+            return (
+                technical_run(caption, language)
+                if isinstance(value, datetime)
+                else caption
+            )
+
         for group in (left[1:], right):
             if group:
                 block = label(
-                    "\n".join(f"{key}: {display_value(value)}" for key, value in group),
+                    "\n".join(f"{key}: {detail(value)}" for key, value in group),
                     information,
                 )
                 block.setAlignment(
@@ -142,25 +185,93 @@ class BatchSigningDialog(QDialog):
                 )
                 information.setStretchFactor(block, 1)
         self.table = QTableView()
+        self.table.setObjectName("batchReview")
         self.table.setAccessibleName(text("report_summary", language))
-        self.table.setModel(_SummaryRows(summary, language, self.table))
+        rows = _SummaryRows(summary, language, self.table)
+        self.table.setModel(rows)
+        self.table.setWordWrap(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(66)
+        technical_columns(self.table, 1, 2, 4, 5, 6, 7)
+        layout.addWidget(self.table, 1)
+        self.table.ensurePolished()
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # The first column can carry both an outcome and a second-line warning.
+        # Measure the distinct captions, keeping the table model lazy.
+        metrics = self.table.fontMetrics()
+        self.table.verticalHeader().setDefaultSectionSize(
+            max(66, 2 * metrics.lineSpacing() + 2 * Style.small)
+        )
+        labels = [text("customer_batch_total", language)]
+        outcomes = {run.outcome for run in summary.runs}
+        last = summary.runs[-1].number if summary.runs else 1
+        run_label = f"{text('export_run', language)} {last}"
+        labels.append(run_label)
+        for outcome, key in (
+            ("interrupted", "report_interrupted"),
+            ("fault", "state_FAULT"),
+        ):
+            if outcome in outcomes:
+                labels.append(f"{run_label} · {text(key, language)}")
+        if any(run.uncertain for run in summary.runs):
+            labels.append(text("run_uncertain_totals", language))
+        timestamp = "2000-12-31 23:59:59"
+        samples = (
+            max(labels, key=metrics.horizontalAdvance),
+            timestamp,
+            timestamp,
+            "Operator01",
+            "999,999",
+            "99,999",
+            "99,999",
+            "100.00%",
+        )
+        margins = layout.contentsMargins()
+        overhead = (
+            2 * self.table.frameWidth()
+            + margins.left()
+            + margins.right()
+            + self.table.verticalScrollBar().sizeHint().width()
+        )
+        available_width = available.width() - 2 * Style.space
+        values = [
+            metrics.horizontalAdvance(sample) + 2 * Style.space for sample in samples
+        ]
+
+        def size_columns() -> int:
+            for column, width in enumerate(values):
+                self.table.setColumnWidth(
+                    column, max(header.sectionSizeHint(column) + Style.small, width)
+                )
+            return header.length() + overhead
+
+        preferred = size_columns()
+        if preferred > available_width:
+            rows.wrap_headings(header.fontMetrics(), values)
+            preferred = size_columns()
+        if preferred > available_width:
+            # Both parts of a timestamp fit on separate lines in the existing
+            # two-line rows. Keep the underlying timestamp and its tooltip intact.
+            values[1] = values[2] = (
+                metrics.horizontalAdvance("2000-12-31") + 2 * Style.space
+            )
+            preferred = size_columns()
+        self.resize(
+            min(max(980, preferred), available_width),
+            min(650, available.height() - 64),
+        )
         header.setStretchLastSection(True)
-        for col, width in enumerate((194, 145, 145, 122, 86, 56, 56, 90)):
-            self.table.setColumnWidth(col, width)
-        layout.addWidget(self.table, 1)
+        self.count_basis = label(position_count_hint(language))
+        self.count_basis.setProperty("role", "secondary")
         notices = "  ·  ".join(summary.notices(language))
         if notices:
             label(notices)
         account = identity.snapshot().account
         self.meaning = label(
-            text("batch_review_meaning", language)
+            text("batch_review_confirmation", language)
             + (" · " + account.full_name if account and account.full_name else "")
         )
         form = QFormLayout()

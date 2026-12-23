@@ -539,9 +539,12 @@ def test_four_cycle_ui_draft_save_localization_and_permission(
         window.bridge.reporting_snapshot = replace(
             worker.snapshot(), phase_issue="W48 changed"
         )
-        window.set_language("en")
-        assert window.event_frame.plc.text() == "W149 · —"
-        assert "W48 changed" in window.event_label.toolTip()
+        for language in ("en", "zh", "ar", "ta"):
+            window.set_language(language)
+            assert window.event_frame.plc.text() == "W149 · —"
+            detail = f"{text('plc_group_sync_issue', language)}\nW48 changed"
+            assert detail in window.event_label.toolTip()
+            assert panel.feedback.text() == panel.feedback.accessibleName() == detail
     finally:
         close_window(window)
         delivery.detach()

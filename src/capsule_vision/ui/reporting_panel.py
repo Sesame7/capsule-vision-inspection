@@ -56,11 +56,13 @@ _MERGE_MODES = {
 }
 
 
-def reporting_detail(snapshot: ReportingSnapshot | None) -> str:
+def reporting_detail(snapshot: ReportingSnapshot | None, language: Language) -> str:
     if snapshot is None:
         return ""
     if snapshot.phase_issue:
-        return snapshot.phase_issue
+        # The operator needs a localized next step. Keep the original diagnostic
+        # on its own line for technical support.
+        return f"{text('plc_group_sync_issue', language)}\n{snapshot.phase_issue}"
     issue = snapshot.failure_issue or snapshot.cleanup_issue
     outcome = snapshot.last_outcome
     if (
@@ -578,7 +580,7 @@ class ReportingPanel(QFrame):
         snapshot = self.controller.reporting_snapshot()
         self.present_health(
             snapshot,
-            reporting_detail(snapshot),
+            reporting_detail(snapshot, self.language),
             enabled=self.controller.reporting_selection().enabled,
         )
 

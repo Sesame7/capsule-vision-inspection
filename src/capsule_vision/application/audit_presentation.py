@@ -133,7 +133,7 @@ _SCALAR_CHANGES = {
     "account.enabled": "identity_status",
     "communication.web_power": "identity_status",
     "model.rename": "model_name",
-    "batch.select": "batch_id",
+    "batch.select": "batch_input",
 }
 _PATH_COMPONENT = r"[a-z_][a-z0-9_]*(?:\[[0-9]+\])*"
 _FIELD_PATH = re.compile(rf"{_PATH_COMPONENT}(?:\.{_PATH_COMPONENT})*")

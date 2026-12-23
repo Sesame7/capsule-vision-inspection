@@ -40,6 +40,7 @@ from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
 from .audit_accounts import AuditAccounts
+from .direction import technical_run
 from .future_delivery import FutureDelivery
 from .history_event_table import (
     HistoryEventTable,
@@ -412,6 +413,11 @@ class AuditPage(HistoryEventTable):
                 record, self.language
             ):
                 before = after = ""
+        if plc_write and after[:1].isdigit():
+            # Keep the register sequence LTR. Any following line is a localized
+            # notice about incomplete evidence, outside the technical span.
+            words, separator, note = after.partition("\n")
+            after = technical_run(words, self.language) + separator + note
         evidence = outcome_evidence_caption(record, self.language)
         if (
             has_approved_wording(self.language)

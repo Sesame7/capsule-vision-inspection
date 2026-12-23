@@ -28,6 +28,7 @@ from tests.support.qt import (
     VISUAL_LANGUAGES,
     assert_full_caption,
     close_window,
+    delete_widget,
     ensure_test_fonts,
     until,
 )
@@ -53,7 +54,7 @@ from capsule_vision.application.identity_models import (
 from capsule_vision.application.passwords import PasswordVerifier
 from capsule_vision.display import LatestDisplayFrameStore
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import LANGUAGES, Language
 from capsule_vision.ui.account_maintenance import MaintenanceWindow
 from capsule_vision.ui.identity_controls import (
     CredentialDialog,
@@ -63,7 +64,13 @@ from capsule_vision.ui.identity_controls import (
 from capsule_vision.ui.main_window import MainWindow
 from capsule_vision.ui.production_bridge import QtProductionBridge
 from capsule_vision.ui.shell import NavigationBar
-from capsule_vision.ui.style import Style, Theme, apply_theme, theme_colors
+from capsule_vision.ui.style import (
+    Style,
+    Theme,
+    apply_theme,
+    set_window_language,
+    theme_colors,
+)
 
 SECRET = "isolated UI test credential"
 NEW_SECRET = "replacement UI test credential"
@@ -162,6 +169,62 @@ def test_navigation_guest_and_logged_in_captions(
     ui.logout()
     assert bar.user.text() == "Guest"
     assert window.bridge.application.snapshot() == before
+
+
+def test_new_account_confirmations_fit_when_shown_together(qapp: QApplication) -> None:
+    ensure_test_fonts()
+    host = QWidget()
+    font = QFont()
+    font.setFamilies(list(Style.font_families))
+    host.setFont(font)
+    apply_theme(host, "light")
+    try:
+        for language in LANGUAGES:
+            set_window_language(host, language)
+            dialog = CredentialDialog("create", None, host)
+            try:
+                dialog.present(language)
+                dialog.role.setCurrentIndex(dialog.role.findData(Role.ADMINISTRATOR))
+                dialog.weak.show()
+                dialog.show()
+                qapp.processEvents()
+                for check, key in (
+                    (dialog.weak, "identity_weak"),
+                    (dialog.grant, "identity_grant"),
+                ):
+                    assert check.isVisible() and check.text() == text(key, language)
+                    assert check.width() >= check.sizeHint().width(), (language, key)
+                    assert check.height() >= check.sizeHint().height(), (language, key)
+                    assert dialog.rect().contains(check.geometry())
+                assert not dialog.submit.isEnabled()
+            finally:
+                delete_widget(dialog)
+    finally:
+        delete_widget(host)
+
+
+def test_name_form_uses_save_and_explains_invalid_characters(
+    qapp: QApplication,
+) -> None:
+    for kind in ("name", "own_name"):
+        dialog = CredentialDialog(kind, None, None)
+        try:
+            for language in LANGUAGES:
+                dialog.present(language)
+                assert dialog.windowTitle() == text("identity_set_name", language)
+                assert dialog.fields["identity_full_name"].accessibleName() == text(
+                    "identity_full_name", language
+                )
+                assert (
+                    dialog.submit.text()
+                    == dialog.submit.accessibleName()
+                    == text("save", language)
+                )
+                dialog.fields["identity_full_name"].setText("QA\u200b")
+                assert dialog.submission(language) is None
+                assert dialog.status.text() == text("identity_invalid_name", language)
+        finally:
+            delete_widget(dialog)
 
 
 @pytest.mark.parametrize("username", ["Guest", "QA_用户", "LongUsername_" * 4])
@@ -348,9 +411,9 @@ def test_manage_users_presents_and_changes_auto_login(
     below_table = users.body.itemAt(1)
     assert below_table is not None and below_table.widget() is users.action_area
     set_caption, clear_caption, auto_status = (
-        ("设为自动", "取消自动", "自动登录")
+        ("设为自动登录", "取消自动登录", "自动登录")
         if language == "zh"
-        else ("Set Auto", "Clear Auto", "Auto login")
+        else ("Set auto login", "Clear auto login", "Auto login")
     )
     enabled, disabled = (
         text(key, language) for key in ("identity_enabled", "identity_disabled")
@@ -486,7 +549,7 @@ def test_old_users_refresh_cannot_restore_previous_auto_login(
     assert ui.users is users and users.selected() == worker
     item = users.table.item(users.table.currentRow(), 2)
     assert item is not None and item.text() == "Auto login"
-    assert button.text() == "Clear Auto"
+    assert button.text() == "Clear auto login"
 
 
 def test_rejected_auto_login_keeps_status_and_shows_feedback(
@@ -1366,13 +1429,13 @@ def test_account_table_metadata_selection_and_readonly_contract(
         "Username",
         "Role",
         "Status",
-        "Last Login",
+        "Last login",
     ]
     assert (
         "identity_close" not in users.controls
         and "identity_apply" not in users.controls
     )
-    assert users.controls["identity_create"].text() == "New User"
+    assert users.controls["identity_create"].text() == "New user"
     assert not users.controls["short_refresh"].icon().isNull()
     assert not users.status.isVisible()
     admin = select(users, "Admin")

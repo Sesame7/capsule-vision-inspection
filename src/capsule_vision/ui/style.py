@@ -462,13 +462,13 @@ def stylesheet(
     QSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:off, QAbstractSpinBox#recipeLength::up-arrow:disabled, QAbstractSpinBox#recipeLength::up-arrow:off {{ image: url("{icons}/{theme}-up-disabled.svg"); }}
     QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:off, QAbstractSpinBox#recipeLength::down-arrow:disabled, QAbstractSpinBox#recipeLength::down-arrow:off {{ image: url("{icons}/{theme}-down-disabled.svg"); }}
     QScrollArea, QWidget#commBody, QWidget#sourceMappings, QWidget#recipeSummary {{ background: {c.background}; border: none; }}
-    QTableWidget, QTreeWidget#batchRecords, QPlainTextEdit {{ background: {c.surface}; alternate-background-color: {c.raised}; border: 1px solid {c.border}; gridline-color: {c.border}; }}
+    QTableWidget, QTableView#batchReview, QTreeWidget#batchRecords, QPlainTextEdit {{ background: {c.surface}; alternate-background-color: {c.raised}; border: 1px solid {c.border}; gridline-color: {c.border}; }}
     QTableWidget#accounts, QListWidget#reportBatches{file_views} {{ background: {c.surface}; alternate-background-color: {c.raised}; border: 1px solid {c.border}; }}
     QTreeWidget#batchRecords::item {{ min-height: 36px; }}
     QTableWidget#accounts::item, QListWidget#reportBatches::item {{ min-height: 32px; }}
     QTableWidget#accounts::item:selected, QListWidget#reportBatches::item:selected {{ background: {c.selected}; color: {c.primary}; }}
     QTableWidget#historyCycles, QTableWidget#historyChannels {{ border-radius: {Style.radius}px; }}
-    QTableWidget#commWatchTable::item:selected, QTableWidget#historyCycles::item:selected, QTableWidget#historyChannels::item:selected, QTableWidget#ngCapsulesRecords::item:selected, QTableWidget#auditRecords::item:selected, QTableWidget#alarmRecords::item:selected, QTreeWidget#batchRecords::item:selected {{ background: {c.selected}; color: {c.primary}; }}
+    QTableWidget#commWatchTable::item:selected, QTableWidget#historyCycles::item:selected, QTableWidget#historyChannels::item:selected, QTableWidget#ngCapsulesRecords::item:selected, QTableWidget#auditRecords::item:selected, QTableWidget#alarmRecords::item:selected, QTableView#batchReview::item:selected, QTreeWidget#batchRecords::item:selected {{ background: {c.selected}; color: {c.primary}; }}
     QHeaderView::section {{ background: {c.raised}; color: {c.secondary}; padding: 6px; border: none; }}
     QTableWidget#historyCycles QHeaderView, QTableWidget#historyChannels QHeaderView {{ background: {c.raised}; }}
     QTableWidget#historyCycles QScrollBar:horizontal, QTableWidget#historyChannels QScrollBar:horizontal {{ background: {c.background}; height: 14px; }}

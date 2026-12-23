@@ -16,13 +16,14 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen.canvas import Canvas
 from tests.support.application import WAIT
-from tests.support.reports import event, offer
+from tests.support.reports import event, offer, pdf_text
 from tests.support.reports import owners as owners
 from tests.support.startup import TEST_PASSWORD, provision_account
 from tests.unit.test_report_matrix import matrix_snapshot
 
 from capsule_vision.application import (
     ProductionApplication,
+    report_fonts,
     report_identification,
     report_pdf,
 )
@@ -37,9 +38,16 @@ from capsule_vision.application.identity import LocalIdentity
 from capsule_vision.application.identity_models import Role, StaleSessionError
 from capsule_vision.application.inspection_summary import ReviewSignature
 from capsule_vision.application.report_content import AuditReportRow, ReportData, Table
+from capsule_vision.application.report_fonts import text_width, wrap_text
 from capsule_vision.application.report_pdf import write_pdf
+from capsule_vision.application.report_scope import ReportFontError
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import (
+    LANGUAGE_NAMES,
+    LANGUAGES,
+    PRIMARY_LANGUAGES,
+    Language,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +60,113 @@ def isolated_export_identity(monkeypatch: pytest.MonkeyPatch) -> None:
         return "a1b2c3"
 
     monkeypatch.setattr(secrets, "token_hex", suffix)
+
+
+def test_report_languages_and_operator_font_coverage() -> None:
+    for language in LANGUAGES:
+        assert report_identification.pdf_language(language) == (
+            language if language in PRIMARY_LANGUAGES else "en"
+        )
+        assert text_width(LANGUAGE_NAMES[language], 10) > 0, language
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_multiscript_batch_fields_and_personal_review_survive_pdf_export(
+    tmp_path: Path, language: Language
+) -> None:
+    snapshot = matrix_snapshot(tmp_path / "history.db", 1)
+    path = tmp_path / "mixed.pdf"
+    signature = ReviewSignature(
+        "operator1", "김민수 Nguyễn", "2026-01-19T00:00:00+00:00"
+    )
+    with closing(sqlite3.connect(snapshot)) as db:
+        db.execute("UPDATE meta SET scope='batch'")
+        db.execute(
+            "UPDATE batch SET product=?, specification=?, notes=?",
+            ("山田・검사", "Trần Thị Mai", "แคปซูล   राहुल   مُحَمَّد"),
+        )
+        write_pdf(ReportData(db, language, Event()), path, review=signature)
+    body = pdf_text(path)
+    assert text("customer_batch", language) in body
+    for term in ("山田・", "검사", "Trần", "แคปซูล", "राहुल", "김민수", "Nguyễn"):
+        assert term in body
+    assert "مُحَمَّد" in body or "مُحَمَّد"[::-1] in body
+    assert "�" not in body and "□" not in body
+
+
+def test_english_report_does_not_require_a_chinese_font(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(report_fonts, "_CHINESE", ())
+    snapshot = matrix_snapshot(tmp_path / "history.db", 1)
+    path = tmp_path / "english.pdf"
+    with closing(sqlite3.connect(snapshot)) as db:
+        db.execute("UPDATE meta SET scope='batch'")
+        db.execute("UPDATE batch SET product=?", ("Nguyễn مُحَمَّد",))
+        write_pdf(ReportData(db, "en", Event()), path)
+    body = pdf_text(path)
+    assert text("customer_batch", "en") in body
+    assert "Nguyễn" in body
+    assert "مُحَمَّد" in body or "مُحَمَّد"[::-1] in body
+
+
+def test_unavailable_font_reports_an_error_without_a_character_or_file_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(report_fonts, "_CHINESE", ())
+    monkeypatch.setattr(report_fonts, "_LATIN", ())
+    with pytest.raises(ReportFontError) as error:
+        text_width("Example", 10)
+    assert not error.value.codes
+
+
+@pytest.mark.parametrize(
+    "first", ["Quality Control Team", "检测一组 Nguyễn", "فحص الجودة"]
+)
+def test_report_wrap_keeps_a_complete_word_at_the_line_boundary(first: str) -> None:
+    assert wrap_text(first + " 123", text_width(first, 10), 10) == [first, "123"]
+
+
+def test_short_first_word_does_not_split_a_longer_header_word() -> None:
+    for language in ("pt-BR", "pt-PT", "it", "es"):
+        label = text("report_inspected", language)
+        first, last = label.split()
+        width = text_width(label[:-2], 10)
+        assert width > max(text_width(first, 10), text_width(last, 10))
+        assert wrap_text(label, width, 10) == [first, last]
+
+
+def test_arabic_labels_keep_timestamps_offsets_and_registers_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    painted: list[str] = []
+
+    def record(_canvas: Canvas, _x: float, _y: float, value: str) -> None:
+        painted.append(value)
+
+    monkeypatch.setattr(Canvas, "drawString", record)
+    canvas = Canvas(str(tmp_path / "directions.pdf"))
+    for label, value in (
+        ("report_exported", "2026-09-18 11:15:00+08:00"),
+        ("audit_requested", "5, 16, 101, 65535"),
+        ("report_reference", "EXP-20260918-111500-ABC123"),
+    ):
+        painted.clear()
+        report_fonts.draw_line(
+            canvas, 500, 100, f"{text(label, 'ar')}: {value}", 10, right=True
+        )
+        assert "".join(painted).startswith(value)
+
+
+def test_report_wrap_keeps_combining_marks_and_uses_fallback_advances() -> None:
+    for cluster in ("e\u0302\u0303", "김", "กิ", "شَ", "क्ष"):
+        width = text_width(cluster, 10) * 1.2
+        lines = wrap_text(cluster * 6, width, 10)
+        assert "".join(lines) == cluster * 6
+        assert len(lines) > 1
+        for line in lines:
+            assert not line.replace(cluster, "")
+            assert text_width(line, 10) <= width + 0.01
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
@@ -122,6 +237,13 @@ def test_landscape_print_bounds_and_finalized_localized_footers(
         == 1
     )
     assert captions[text("customer_" + scope, language)] == len(pages)
+    printed = " ".join(mark[3] for mark in marks)
+    assert text("customer_count_basis", language) in printed
+    assert (text("customer_category_overlap", language) in printed) == (
+        scope == "defects"
+    )
+    # The inspected count fits on one line in both table layouts.
+    assert captions[text("report_inspected", language)] >= 1
     assert captions[text("report_as_of", language)] == 1
     observed = datetime.fromtimestamp(1_000_000_000).strftime("%Y-%m-%d %H:%M:%S")
     assert captions[observed] == 1

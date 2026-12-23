@@ -49,6 +49,7 @@ from capsule_vision.application.identity_models import (
     SessionSnapshot,
     StaleSessionError,
     StorageState,
+    checked_full_name,
 )
 from capsule_vision.application.passwords import weak_password
 from capsule_vision.localization.catalog import text
@@ -136,8 +137,8 @@ class CredentialDialog(_AccountDialog):
         self.kind, self.account = kind, account
         self.title_key = {
             "recover": "identity_reset",
-            "name": "identity_full_name",
-            "own_name": "identity_full_name",
+            "name": "identity_set_name",
+            "own_name": "identity_set_name",
             "rotate": "identity_rotation_required",
         }.get(kind, f"identity_{kind}")
         self.revision = 0
@@ -240,6 +241,12 @@ class CredentialDialog(_AccountDialog):
             return None
         values = {key: field.text() for key, field in self.fields.items()}
         self.clear_secrets()
+        if "identity_full_name" in values:
+            try:
+                checked_full_name(values["identity_full_name"])
+            except IdentityValidationError:
+                self.feedback("identity_invalid_name", language)
+                return None
         if (
             "identity_confirm" in values
             and values["identity_confirm"] != values["identity_new_password"]
@@ -258,6 +265,8 @@ class CredentialDialog(_AccountDialog):
     def present(self, language: Language) -> None:
         self.setWindowTitle(text(self.title_key, language))
         submit_key = {
+            "name": "save",
+            "own_name": "save",
             "rotate": "identity_change",
             "setup": "identity_create_admin",
         }.get(self.kind, self.title_key)
@@ -391,7 +400,7 @@ class UsersDialog(_AccountDialog):
         self.body.addLayout(profile)
         name_button = QPushButton()
         name_button.setMinimumHeight(Style.touch)
-        self.controls["identity_full_name"] = name_button
+        self.controls["identity_set_name"] = name_button
         profile.addWidget(name_button)
         self.name_value = QLabel()
         self.name_value.setTextFormat(Qt.TextFormat.PlainText)
@@ -564,7 +573,7 @@ class UsersDialog(_AccountDialog):
         name = selected.full_name if selected else ""
         self.name_value.setText(name)
         self.name_value.setToolTip(name)
-        self.controls["identity_full_name"].setEnabled(
+        self.controls["identity_set_name"].setEnabled(
             not busy
             and selected is not None
             and (editable or selected.account_id == self.own_id)
@@ -838,7 +847,7 @@ class IdentityControls(QObject):
             ("identity_logout", self.logout),
             ("identity_switch", self.switch_user),
             ("identity_change", self.change_password),
-            ("identity_full_name", self._own_name),
+            ("identity_set_name", self._own_name),
             ("identity_manage", self.manage_users),
         ):
             action = self.menu.addAction("")
@@ -898,7 +907,7 @@ class IdentityControls(QObject):
                     and not snapshot.rotation_required
                 )
                 or (
-                    key == "identity_full_name"
+                    key == "identity_set_name"
                     and account is not None
                     and not snapshot.rotation_required
                 )
@@ -1165,7 +1174,7 @@ class IdentityControls(QObject):
         users = self.users = UsersDialog(self.window)
         current = self.owner.snapshot().account
         users.own_id = current.account_id if current else None
-        users.controls["identity_full_name"].clicked.connect(self._edit_name)
+        users.controls["identity_set_name"].clicked.connect(self._edit_name)
         users.present(self.language)
         users.finished.connect(self._users_finished)
         users.controls["identity_create"].clicked.connect(

@@ -46,6 +46,18 @@ def register_result_filter(db: sqlite3.Connection) -> None:
 type ReportType = Literal["batch", "defects"]
 
 
+class ReportFontError(ValueError):
+    """Font coverage failed. Only a bounded code point hint belongs in the UI."""
+
+    def __init__(self, cluster: str = "") -> None:
+        self.codes = " ".join(f"U+{ord(char):04X}" for char in cluster[:8])
+        super().__init__(
+            f"PDF font cannot display {self.codes}"
+            if self.codes
+            else "No usable PDF font available"
+        )
+
+
 class ReportExport(Future[Path]):
     """The ordinary path result and an optional warning from that publication."""
 

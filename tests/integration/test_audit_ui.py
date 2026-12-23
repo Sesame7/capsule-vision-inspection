@@ -286,7 +286,7 @@ def test_historical_account_popup_search_disabled_accounts_and_late_delivery(
         until(lambda: len(page.rows) == 50)
         assert all(row.operation.username == "Current" for row in page.rows)
         assert not any(control.isVisible() for control in page.findChildren(QComboBox))
-        assert picker.text() == "All Accounts" and picker.selected is None
+        assert picker.text() == "All accounts" and picker.selected is None
         picker.click()
         until(lambda: picker.choices.isEnabled() and picker.choices.count() == 51)
         scroll = picker.choices.verticalScrollBar()
@@ -636,7 +636,7 @@ def test_targets_show_recorded_names_and_details_only_add_meaningful_changes(
         ("account.role", other, "OPERATOR", "ENGINEER", "success", "Account"),
         ("account.enabled", other, "True", "False", "success", "Account"),
         ("account.create", other, "", "Lee · ENGINEER · enabled", "success", "Lee"),
-        ("production.stop", other, "", "", "success", "Production Run"),
+        ("production.stop", other, "", "", "success", "Production run"),
         ("batch.end", other, "LOT-4", "", "success", "LOT-4"),
         ("recipe.save", "recipe-2", "", "", "success", "Recipe"),
         (

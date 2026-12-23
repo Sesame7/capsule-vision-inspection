@@ -1,11 +1,12 @@
-"""Approved Chinese and English captions scoped to Audit presentation."""
+"""Evidence-specific wording shared by Records and exported Audit reports."""
 
+from .audit_translations import AUDIT_TRANSLATIONS
 from .catalog import text
 from .languages import Language
 
-_CAPTIONS: dict[str, tuple[str, str]] = {
-    "identity_login": ("登录", "Sign in"),
-    "identity_logout": ("退出登录", "Logout"),
+AUDIT_CAPTIONS: dict[str, tuple[str, str]] = {
+    "identity_login": ("登录", "Log in"),
+    "identity_logout": ("退出登录", "Log out"),
     "identity_auto_login": ("启动时自动登录", "Startup auto-login"),
     "identity_create": ("创建账户", "Create account"),
     "identity_enable": ("启用账户", "Enable account"),
@@ -20,28 +21,31 @@ _CAPTIONS: dict[str, tuple[str, str]] = {
     "identity_setup": ("首次管理员设置", "First Administrator setup"),
     "replay_start": ("启动检测", "Start inspection"),
     "production_stop": ("停止检测", "Stop inspection"),
-    "recipe": ("选择生产配方", "Select Production Recipe"),
-    "batch.select": ("选择批次", "Select Batch"),
-    "batch.end": ("结束批次选择", "End Batch selection"),
-    "recipe.save": ("保存配方定义", "Save Recipe definition"),
-    "model.stage": ("暂存并检查模型", "Stage Model import"),
+    "recipe": ("选择生产配方", "Select production recipe"),
+    "batch.select": ("选择批次", "Select batch"),
+    "batch.end": ("结束批次选择", "End batch selection"),
+    "recipe.save": ("保存配方定义", "Save recipe definition"),
+    "model.stage": ("暂存并检查模型", "Stage and check model"),
     "model.import": ("模型导入", "Model import"),
-    "vision.sources": ("保存相机源设置", "Save camera source settings"),
+    "vision.sources": ("保存图像源设置", "Save image source settings"),
     "vision.layout": ("保存设备布局", "Save machine layout"),
     "records_create_alarm_file": ("创建本地报警文件", "Create local alarm file"),
-    "comm_save_settings": ("保存通讯设置", "Save communication settings"),
-    "communication.web_power": ("保存 Web 启用选项", "Save Web on/off setting"),
-    "recipe.process_apply": ("应用配方 PLC 参数", "Apply Recipe PLC values"),
-    "recipe.process_value": ("写入并回读工艺参数", "Write and read back process value"),
+    "comm_save_settings": ("保存通信设置", "Save communication settings"),
+    "communication.web_power": ("保存 Web 开关设置", "Save Web on/off setting"),
+    "recipe.process_apply": ("应用配方中的 PLC 参数", "Apply recipe settings to PLC"),
+    "recipe.process_value": (
+        "写入并回读工艺参数",
+        "Write and read back process parameter",
+    ),
     "security.admission": ("操作授权检查", "Command authorization check"),
     "security.storage": ("账户存储异常", "Account storage issue"),
-    "history.storage": ("生产历史存储异常", "Production History storage issue"),
+    "history.storage": ("生产记录存储异常", "Production history storage issue"),
     "records_user": ("账户", "Account"),
     "records_layout": ("设备布局", "Machine layout"),
     "audit_process_parameters": ("配方工艺参数", "Recipe process parameters"),
     "audit_process_parameter": ("工艺参数", "Process parameter"),
     "audit_account_storage": ("账户存储", "Account storage"),
-    "audit_production_history": ("生产历史", "Production History"),
+    "audit_production_history": ("生产历史", "Production history"),
     "audit_preferences": ("应用首选项", "Application preferences"),
     "audit_success": ("成功", "Success"),
     "audit_denied": ("已拒绝", "Denied"),
@@ -50,8 +54,7 @@ _CAPTIONS: dict[str, tuple[str, str]] = {
     "records_unresolved": ("无完成记录", "No completion recorded"),
     "audit_unresolved": ("无完成记录", "No completion recorded"),
     "reasons": ("原因", "Reason"),
-    "batch_id": ("批号", "Batch label"),
-    "audit_previous_batch": ("原批号", "Previous Batch label"),
+    "audit_previous_batch": ("原批号", "Previous batch ID"),
     "product_code": ("产品代码", "Product code"),
     "audit_web_enabled": ("启用选项", "Enabled setting"),
     "audit_recipe_id": ("配方 ID", "Recipe ID"),
@@ -86,7 +89,7 @@ _CAPTIONS: dict[str, tuple[str, str]] = {
         "Write blocked for a protected address",
     ),
     "audit_plc_rejected": ("PLC 拒绝写入", "PLC rejected the write"),
-    "audit_plc_timeout": ("PLC 通讯超时", "PLC communication timed out"),
+    "audit_plc_timeout": ("PLC 通信超时", "PLC communication timed out"),
     "audit_plc_unknown": ("无法确认是否写入", "Write execution unknown"),
     "audit_plc_acknowledged": ("PLC 已确认写入请求", "PLC acknowledged the write"),
     "audit_registers_matched": (
@@ -98,10 +101,13 @@ _CAPTIONS: dict[str, tuple[str, str]] = {
 
 
 def has_approved_wording(language: Language) -> bool:
-    return language in ("zh", "en")
+    return language in ("zh", "en") or language in AUDIT_TRANSLATIONS
 
 
 def audit_text(key: str, language: Language) -> str:
-    if has_approved_wording(language) and (caption := _CAPTIONS.get(key)) is not None:
-        return caption[0 if language == "zh" else 1]
+    if caption := AUDIT_CAPTIONS.get(key):
+        if language in ("zh", "en"):
+            return caption[0 if language == "zh" else 1]
+        if language in AUDIT_TRANSLATIONS:
+            return AUDIT_TRANSLATIONS[language][key]
     return text(key, language)

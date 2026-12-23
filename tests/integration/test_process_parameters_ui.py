@@ -533,19 +533,24 @@ def test_compact_process_captions_keep_full_meaning_and_custom_device_names(
     try:
         assert card.title.text() == "Process"
         assert (
-            card.title.accessibleName() == card.title.toolTip() == "Process Parameters"
+            card.title.accessibleName() == card.title.toolTip() == "Process parameters"
         )
-        assert card.override_count.text() == "Overrides 1"
-        assert card.override_count.accessibleName() == "Recipe overrides: 1"
+        assert card.override_count.text() == "Values entered · 1"
+        assert (
+            card.override_count.accessibleName()
+            == "Process values entered in this recipe · 1"
+        )
         assert card.group_titles["lift_valve"].text() == "Lift"
         assert card.group_titles["lift_valve"].toolTip() == "Lift valve"
         assert card.group_titles["drop_valve"].text() == "Drop"
         assert card.group_titles["drop_valve"].accessibleName() == "Drop valve"
         assert card.labels["running_speed"].text() == "Custom line speed"
         assert card.labels["rotation_speed"].text() == "Rotation"
-        assert "Capsule rotation" in card.labels["rotation_speed"].accessibleName()
         assert (
-            "Close compensation"
+            "Capsule rotation speed" in card.labels["rotation_speed"].accessibleName()
+        )
+        assert (
+            "Closing compensation"
             in card.fields["drop_valve_close_compensation"].toolTip()
         )
         before = card.values()
@@ -557,7 +562,8 @@ def test_compact_process_captions_keep_full_meaning_and_custom_device_names(
         assert card.readings["running_speed"].text() == "99"
         card.set_language("zh")
         assert (
-            card.title.text() == "工艺参数" and card.override_count.text() == "覆盖项 1"
+            card.title.text() == "工艺参数"
+            and card.override_count.text() == "已填 1 项"
         )
         assert card.plc_previewing and not card.plc_status.isVisible()
         assert card.values() == before

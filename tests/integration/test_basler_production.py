@@ -506,6 +506,22 @@ def test_archive_is_independent_of_accounting_and_reports_and_joined_on_shutdown
         assert reopened.join(WAIT)
 
 
+def _await_archive_counter(app: SourceProductionApplication) -> None:
+    # These archive scenarios need an attributed first group. The second
+    # exposure may be admitted only after the first counter read finishes.
+    until(
+        lambda: bool(
+            (report := app.reporting_snapshot())
+            and report.batch_observations
+            and report.batch_observations[0].reads
+        )
+    )
+    report = app.reporting_snapshot()
+    assert report is not None and report.phase_issue is None
+    initial = report.batch_observations[0].reads[0]
+    assert (initial.stage, initial.address, initial.value) == ("admission", 48, 73)
+
+
 @pytest.mark.parametrize("camera_count", [5, 6])
 def test_four_cycle_archive_burst_drains_and_links_with_a_blocked_writer(
     qapp: QApplication,
@@ -579,6 +595,8 @@ def test_four_cycle_archive_burst_drains_and_links_with_a_blocked_writer(
                         app.snapshot().counters.cycles_completed == cycle
                     )
                 )
+                if cycle == 1:
+                    _await_archive_counter(app)
                 inspected = app.snapshot()
                 result = inspected.latest_production_result
                 assert result is not None and result.cycle_id == cycle
@@ -724,7 +742,7 @@ def save_basler(path: Path) -> None:
 
 @pytest.mark.parametrize("camera_count", (5, 6))
 def test_attributed_save_ng_archives_selected_cameras_and_keeps_filtered_ok(
-    tmp_path: Path, passive: PassiveBackend, camera_count: int
+    qapp: QApplication, tmp_path: Path, passive: PassiveBackend, camera_count: int
 ) -> None:
     data = saved_data(tmp_path, camera_count=camera_count)
     passive.serials = SERIALS[:camera_count]
@@ -783,6 +801,8 @@ def test_attributed_save_ng_archives_selected_cameras_and_keeps_filtered_ok(
                         app.snapshot().counters.cycles_completed == cycle
                     )
                 )
+                if cycle == 1:
+                    _await_archive_counter(app)
                 if cycle < 4:
                     assert not root.exists()
             until(
@@ -813,6 +833,14 @@ def test_attributed_save_ng_archives_selected_cameras_and_keeps_filtered_ok(
                             app.snapshot().counters.cycles_completed == cycle
                         )
                     )
+                    if cycle == 5:
+                        until(
+                            lambda: (
+                                (report := app.reporting_snapshot()) is not None
+                                and report.phase_issue
+                                == "Stale PLC counter at next group admission"
+                            )
+                        )
             app.stop().result(WAIT)
             until(lambda: owner.snapshot().images_linked == 8)
             assert app.snapshot().pilot_counters.channel_ng == 1

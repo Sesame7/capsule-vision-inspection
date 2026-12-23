@@ -5,9 +5,10 @@ from concurrent.futures import Future
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
-from PySide6.QtCore import QDate, QPoint, Qt, QTimeZone
+from PySide6.QtCore import QDate, QPoint, QRect, Qt, QTimeZone
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 from tests.support.application import WAIT, FakeSession, close
 from tests.support.business import mixed_result
-from tests.support.qt import close_window, until
+from tests.support.qt import close_window, delete_widget, ensure_test_fonts, until
 from tests.support.startup import (
     TEST_PASSWORD,
     authenticated_startup,
@@ -39,10 +40,16 @@ from capsule_vision.application.identity_models import Role
 from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.application.report_scope import ReportRequest
 from capsule_vision.localization.catalog import text
+from capsule_vision.localization.languages import (
+    LANGUAGES,
+    PRIMARY_LANGUAGES,
+)
+from capsule_vision.ui.batch_signing import BatchSigningDialog
 from capsule_vision.ui.batches_page import BatchesPage
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_event_table import local_day_bounds, record_time
+from capsule_vision.ui.style import apply_theme, set_window_language, theme_colors
 
 
 def cell(table: QTableWidget, row: int, column: int) -> QTableWidgetItem:
@@ -61,6 +68,36 @@ def child(item: QTreeWidgetItem, row: int = 0) -> QTreeWidgetItem:
     result = item.child(row)
     assert result is not None
     return result
+
+
+def test_batch_headings_and_counting_hint_fit_all_desktop_languages(
+    qapp: QApplication,
+) -> None:
+    ensure_test_fonts()
+    page = BatchesPage(None)
+    try:
+        apply_theme(page, "light")
+        page.show()
+        for language in LANGUAGES:
+            set_window_language(page, language)
+            page.set_language(language)
+            for width in (1032, 1840):
+                page.resize(width, 760)
+                qapp.processEvents()
+                table, item = page.table, page.table.headerItem()
+                for col in range(table.columnCount()):
+                    assert item.text(col).replace("\n", " ") == item.toolTip(col)
+                    assert table.columnWidth(col) >= table.header().sectionSizeHint(
+                        col
+                    ), (language, width, col)
+                    if width == 1840:
+                        assert "\n" not in item.text(col)
+                assert table.horizontalScrollBar().maximum() == 0
+                hint = page.count_basis
+                assert hint.height() >= hint.heightForWidth(hint.width()) - 1, language
+    finally:
+        page.dispose()
+        delete_widget(page)
 
 
 def test_batch_storage_unavailable_follows_current_language(qapp: QApplication) -> None:
@@ -609,6 +646,96 @@ def test_stale_child_reads_collapse_and_close_do_not_change_context(
     finally:
         page.dispose()
         page.close()
+        close(app)
+
+
+def test_localized_review_uses_translated_summary_and_actionable_feedback(
+    tmp_path: Path, qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ensure_test_fonts()
+    # Exercise the portrait field profile even on the small offscreen display.
+    screen = Mock()
+    screen.availableGeometry.return_value = QRect(0, 0, 1080, 1920)
+    monkeypatch.setattr(BatchSigningDialog, "screen", Mock(return_value=screen))
+    startup = authenticated_startup(saved_data(tmp_path), select_basler_batch=False)
+    app = startup.application
+    history = app.history
+    assert history
+    page = BatchesPage(app)
+    try:
+        batch = history.select_batch("Review-A").result(WAIT)
+        assert batch
+        history.start_run(batch.uuid, "run-a", RECIPE, None).result(WAIT)
+        history.finish_run("run-a", "interrupted", True).result(WAIT)
+        page.show()
+        page.refresh()
+        until(page.review.isEnabled)
+        for language in LANGUAGES:
+            for theme in (
+                ("dark", "light") if language in PRIMARY_LANGUAGES else ("light",)
+            ):
+                apply_theme(page, theme)
+                set_window_language(page, language)
+                page.set_language(language)
+                page.review.click()
+                until(lambda: page.signing is not None)
+                dialog = page.signing
+                assert dialog and not dialog.sign.isEnabled()
+                qapp.processEvents()
+                assert dialog.status.text() == text(
+                    "batch_review_name_required", language
+                )
+                assert dialog.meaning.text() == text(
+                    "batch_review_confirmation", language
+                )
+                assert dialog.sign.text() == text("batch_review_sign", language)
+                assert page.count_basis.text() == dialog.count_basis.text()
+                assert (
+                    text("pilot_channels_help", language) in dialog.count_basis.text()
+                )
+                assert "OK + NG" in dialog.count_basis.text()
+                table = dialog.table
+                assert dialog.width() <= 1056, language
+                assert table.horizontalScrollBar().maximum() == 0, language
+                assert table.sizeHintForRow(1) <= table.rowHeight(1), language
+                for col, key in (
+                    (3, "batch_start_account"),
+                    (4, "report_inspected"),
+                    (7, "report_pass_rate"),
+                ):
+                    for role in (
+                        Qt.ItemDataRole.DisplayRole,
+                        Qt.ItemDataRole.ToolTipRole,
+                        Qt.ItemDataRole.AccessibleTextRole,
+                    ):
+                        heading = table.model().headerData(
+                            col, Qt.Orientation.Horizontal, role
+                        )
+                        assert isinstance(heading, str)
+                        if role == Qt.ItemDataRole.DisplayRole:
+                            heading = heading.replace("\n", " ")
+                        assert heading == text(key, language), (language, key)
+                assert (
+                    table.palette().base().color().name() == theme_colors(page).surface
+                )
+                assert table.accessibleName() == text("report_summary", language)
+                assert table.model().index(0, 0).data() == text(
+                    "customer_batch_total", language
+                )
+                header = table.horizontalHeader()
+                assert table.model().headerData(2, Qt.Orientation.Horizontal) == text(
+                    "customer_end", language
+                )
+                for i in range(header.count()):
+                    assert header.sectionSize(i) >= header.sectionSizeHint(i), (
+                        language,
+                        i,
+                    )
+                dialog.reject()
+    finally:
+        page.dispose()
+        page.close()
+        delete_widget(page)
         close(app)
 
 

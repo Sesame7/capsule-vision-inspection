@@ -175,7 +175,8 @@ class PlayerButton(QPushButton):
     def content_rects(self) -> tuple[QRect, QRect]:
         # Leave room for the native focus border in either focus state. Content
         # stays stationary instead of following stylesheet focus-padding changes.
-        area = self.rect().adjusted(10, 5, -10, -5)
+        # A four-pixel inset leaves 28 px for tall scripts such as Burmese.
+        area = self.rect().adjusted(10, 4, -10, -4)
         icon = QRect(QPoint(), self.iconSize())
         icon.moveTop(area.top())
         icon.moveCenter(QPoint(area.center().x(), icon.center().y()))
@@ -440,6 +441,13 @@ class MainWindow(QMainWindow):
             metric_row.addWidget(group, 0, column)
             self.metrics[key] = (value, caption)
         summary_layout.addWidget(metrics)
+        self.count_basis = QLabel()
+        self.count_basis.setTextFormat(Qt.TextFormat.PlainText)
+        self.count_basis.setWordWrap(True)
+        self.count_basis.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.count_basis.setProperty("role", "secondary")
+        self.count_basis.setStyleSheet("font-size: 13px;")
+        summary_layout.addWidget(self.count_basis)
         page.addWidget(summary)
         workspace = QWidget()
         workspace.setLayoutDirection(LTR)
@@ -936,13 +944,17 @@ class MainWindow(QMainWindow):
         )
         self.metrics["cycles"][0].setToolTip(count_help)
         self.metrics["cycles"][0].setAccessibleDescription(count_help)
+        # The effective counting basis follows the snapshot, even during Stop
+        # or while an operator edits the settings for a later run.
+        basis = text("pilot_channels_help" if pilot else "channel_count_help", language)
+        self.count_basis.setText(basis)
         for key in ("channel_ok", "channel_ng", "channel_empty"):
-            help_text = text(
-                "pilot_channels_help" if pilot else "channel_count_help", language
-            )
-            self.metrics[key][0].setToolTip(help_text)
+            value, caption = self.metrics[key]
+            value.setToolTip(basis)
+            value.setAccessibleDescription(basis)
+            caption.setAccessibleDescription(basis)
             if pilot:
-                self.metrics[key][1].setToolTip(help_text)
+                caption.setToolTip(basis)
 
     @Slot(int)
     def _operate(self, index: int) -> None:
@@ -1108,6 +1120,9 @@ class MainWindow(QMainWindow):
                 )
             )
         self.context_control.setCurrentIndex(1 if actions["secondary"] else 0)
+        # The header measures this group before the next Qt layout event.
+        # Refresh its fixed-width hint when a translated action is wider.
+        self.operation_group.updateGeometry()
 
     @Slot(object)
     def _source_ready_changed(self, source: object) -> None:
@@ -1791,7 +1806,7 @@ class MainWindow(QMainWindow):
     def _refresh_status(self, *, refresh_feedback: bool = False) -> None:
         report = self.bridge.reporting_snapshot
         issues: list[tuple[str, str]] = []
-        report_detail = reporting_detail(report)
+        report_detail = reporting_detail(report, self.language)
         if report:
             outcome = report.last_outcome
             failed = outcome and outcome.outcome in (
@@ -2080,9 +2095,7 @@ class MainWindow(QMainWindow):
         self.identity_label.setVisible(bool(inline))
         self.identity_label.setToolTip(details)
         self.identity_label.setAccessibleName(details)
-        batch_caption = text(
-            "batch_input" if language in ("zh", "en") else "batch_id", language
-        )
+        batch_caption = text("batch_input", language)
         batch_value = snapshot.batch_id or "—"
         batch = f"{batch_caption} {batch_value}"
         if snapshot.batch_uncertain:

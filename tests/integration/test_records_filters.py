@@ -15,8 +15,10 @@ from PySide6.QtWidgets import (
     QApplication,
     QCalendarWidget,
     QCheckBox,
+    QPushButton,
     QStyle,
     QStyleOption,
+    QStyleOptionButton,
     QStyleOptionComboBox,
     QStylePainter,
     QTableView,
@@ -29,15 +31,17 @@ from tests.support.startup import authenticated_startup, saved_data
 from tests.unit.test_durable_batches import RECIPE
 
 from capsule_vision.application.alarm_records import AlarmEvent
-from capsule_vision.application.audit import AuditOperation, AuditQuery
+from capsule_vision.application.audit import AuditAccount, AuditOperation, AuditQuery
 from capsule_vision.application.history import HistoryContext
 from capsule_vision.application.records_query import BatchChoice, BatchChoices
 from capsule_vision.localization.catalog import text
+from capsule_vision.localization.languages import LANGUAGES
+from capsule_vision.ui.audit_accounts import AuditAccounts
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_event_table import local_day_bounds
 from capsule_vision.ui.records_filters import OptionalDate, RecordsFilters
-from capsule_vision.ui.style import Style, Theme, theme_colors
+from capsule_vision.ui.style import Style, Theme, apply_theme, theme_colors
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -120,6 +124,56 @@ def test_tab_gutters_and_closed_filter_captions(
         delivery.detach()
 
 
+def test_records_scope_captions_fit_and_stored_names_remain_literal(
+    qapp: QApplication,
+) -> None:
+    ensure_test_fonts()
+    filters = RecordsFilters(None)
+    account = AuditAccounts(None)
+    for control in (filters, account):
+        apply_theme(control, "light")
+        control.show()
+    qapp.processEvents()
+
+    def fits(button: QPushButton, caption: str) -> None:
+        option = QStyleOptionButton()
+        button.initStyleOption(option)
+        contents = button.style().subElementRect(
+            QStyle.SubElement.SE_PushButtonContents, option, button
+        )
+        assert button.text() == button.toolTip() == caption
+        assert button.accessibleName().endswith(caption)
+        assert (
+            button.fontMetrics().horizontalAdvance(caption)
+            + button.iconSize().width()
+            + 4
+            <= contents.width()
+        )
+
+    try:
+        for language in LANGUAGES:
+            filters.set_language(language)
+            account.set_language(language)
+            filters.select_batch(None)
+            fits(filters.batch, text("records_all_batches", language))
+            fits(account, text("records_all_accounts", language))
+            filters.select_batch(None, unbatched=True)
+            fits(filters.batch, text("records_no_batch", language))
+        for label in ("A&B", "A&B" * 32):
+            filters.select_batch("saved", label)
+            account.selected = AuditAccount("operator", label)
+            account.set_language("en")
+            for button in (filters.batch, account):
+                assert button.width() <= 208
+                assert button.text().startswith("A&&B")
+                assert button.text().endswith("…") == (len(label) > 3)
+                assert button.toolTip() == label
+                assert button.accessibleName().endswith(label)
+    finally:
+        filters.close()
+        account.close()
+
+
 def test_nullable_calendar_keyboard_clear_and_dst(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -131,7 +185,7 @@ def test_nullable_calendar_keyboard_clear_and_dst(
     date.show()
     try:
         assert date.value is None and date.text() == ""
-        assert date.placeholderText() == "Start Date"
+        assert date.placeholderText() == "Start date"
         assert (
             date.calendar.verticalHeaderFormat()
             == QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader
@@ -184,8 +238,8 @@ def test_blank_selected_cleared_dates_and_native_popup_bounds(
             assert date.placeholderText() in (
                 "开始日期",
                 "结束日期",
-                "Start Date",
-                "End Date",
+                "Start date",
+                "End date",
             )
             for selected in (None, QDate(2026, 11, 5), None):
                 date.set_date(selected)
@@ -505,7 +559,7 @@ def test_shared_scope_search_tabs_exact_association_and_pager_geometry(
         filters.start.set_date(today.addDays(1))
         filters.end.set_date(today.addDays(1))
         until(lambda: filters.scope.batch is None)
-        assert filters.batch.text() == "All Batches"
+        assert filters.batch.text() == "All batches"
         until(lambda: not window.history.busy and not window.history.cycles.rowCount())
         identity.logout()
         window.identity_controls.refresh()

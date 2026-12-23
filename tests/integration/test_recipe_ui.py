@@ -1622,7 +1622,7 @@ def test_save_reselect_start_and_running_view_only(configured_screen: Screen) ->
     until(lambda: not page.busy)
     assert load_recipe(session.entry.path).display_name == "Updated"
     assert app.snapshot().active is None
-    assert "next successful Start" in text("roi_applied", "en")
+    assert "next successful inspection start" in text("roi_applied", "en")
     assert page.status.text() == text("saved", page.language)
     assert not window.buttons["operation"].isEnabled()
     select_production_recipe(window)

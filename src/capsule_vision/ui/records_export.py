@@ -15,7 +15,11 @@ from capsule_vision.application.report_identification import (
     pdf_language,
     suggested_report_filename,
 )
-from capsule_vision.application.report_scope import ReportExport, ReportRequest
+from capsule_vision.application.report_scope import (
+    ReportExport,
+    ReportFontError,
+    ReportRequest,
+)
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
@@ -58,7 +62,7 @@ def _scope_caption(
     if not parts:
         parts.append(text("history_all_dates", language))
     if filters.batch:
-        parts.append(f"{text('batch_id', language)} {batch_label or filters.batch}")
+        parts.append(f"{text('batch_input', language)} {batch_label or filters.batch}")
     else:
         parts.append(
             text(
@@ -247,6 +251,8 @@ class RecordsExport(QPushButton):
                 self.feedback = ("audit_no_matches", "")
             elif isinstance(error, NoAlarmRecords):
                 self.feedback = ("alarm_no_matches", "")
+            elif isinstance(error, ReportFontError):
+                self.feedback = ("report_font_error", error.codes)
             elif error is not None:
                 self.feedback = (
                     failure_key(error, "report_failed", permission),

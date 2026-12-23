@@ -917,11 +917,15 @@ def test_length_sample_unavailable_disabled_and_denied_preserve_target(
         assert archive.text() == archive.accessibleName()
         for key, button in page.archive_checks.items():
             assert_full_caption(button, key.upper())
-            assert (
-                button.toolTip()
-                == button.accessibleName()
-                == text(f"archive_{key}", language)
-            )
+            caption = text(f"archive_{key}", language)
+            assert button.accessibleName() == caption
+            if key == "ng":
+                explanation = text("archive_group_hint", language)
+                assert button.accessibleDescription() == explanation
+                assert button.toolTip() == f"{caption}\n{explanation}"
+            else:
+                assert not button.accessibleDescription()
+                assert button.toolTip() == caption
     window.recipe_page.capsule_enabled["size"].click()
     until(lambda: not preview.busy)
     disabled = session.draft.capsule
@@ -1302,7 +1306,9 @@ def test_missing_error_and_disabled_measurements_are_not_invented(
     assert f"{mode.title()} NG" in preview.selection_detail.text()
     assert ("Length —" if mode == "size" else "H —") in preview.selection_detail.text()
     assert (
-        "No measurable body" if mode == "size" else "Insufficient usable color pixels"
+        "No measurable capsule found"
+        if mode == "size"
+        else "Insufficient usable color pixels"
     ) in preview.selection_detail.text()
     assert "Occupancy" not in preview.selection_detail.text()
     assert (

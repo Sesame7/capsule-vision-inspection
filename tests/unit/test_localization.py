@@ -20,15 +20,19 @@ from capsule_vision.configuration.preferences import (
     save_preferences,
 )
 from capsule_vision.inspection.production import ChannelBusinessStatus, TechnicalStatus
+from capsule_vision.localization import audit_translations, audit_wording
 from capsule_vision.localization import catalog as base_resources
 from capsule_vision.localization import languages as language_resources
 from capsule_vision.localization import translations as translation_resources
 from capsule_vision.localization.catalog import STRINGS, text
 from capsule_vision.localization.languages import (
+    BASIC_LANGUAGES,
     LANGUAGE_DISPLAY_ORDER,
     LANGUAGE_LABELS,
     LANGUAGE_NAMES,
     LANGUAGES,
+    PRIMARY_LANGUAGES,
+    REGIONAL_LANGUAGES,
     Language,
     is_language,
 )
@@ -36,34 +40,10 @@ from capsule_vision.localization.translations import EXTRA_STRINGS
 from capsule_vision.ui.production_presentation import Indicator
 from capsule_vision.web.runtime import WebState
 
-PRIORITY_UI_LANGUAGES = (
-    "my",
-    "lo",
-    "he",
-    "ar",
-    "fa",
-    "ur",
-    "lzh",
-    "zh-TW",
-    "ja",
-    "ko",
-    "es",
-    "pt-BR",
-    "it",
-    "id",
-    "fr",
-    "de",
-    "ru",
-    "tr",
-    "nl",
-    "pl",
-    "vi",
-    "th",
-    "hi",
-)
-
 IDENTITY_UI_KEYS = {
     "identity_full_name",
+    "identity_set_name",
+    "identity_invalid_name",
     "identity_setup",
     "identity_create_admin",
     "identity_rotation_required",
@@ -123,12 +103,37 @@ IDENTITY_UI_KEYS = {
     "identity_busy",
 }
 
-# Untranslated optional entries used outside the covered Qt workflows, including
-# report-only text, and compact captions chosen only by the base UI languages.
-ENGLISH_FALLBACK_KEYS = {
-    "batch_review_name_required",
-    "batch_review_changed",
-    "report_certificate_expiring",
+# Additional report and evidence strings cover primary languages. Other desktop
+# languages export the complete English report, including shared labels.
+REPORT_KEYS = {
+    "audit_plc_values_omitted",
+    "customer_alarm_period",
+    "customer_audit_before",
+    "customer_audit_capacity",
+    "customer_audit_from",
+    "customer_category_overlap",
+    "customer_classification_unavailable",
+    "customer_color",
+    "customer_count_basis",
+    "customer_length",
+    "customer_prepared",
+    "customer_reviewed",
+    "export_category_totals",
+    "export_none",
+    "export_period",
+    "record_timeout",
+    "report_application_fault",
+    "report_as_of",
+    "report_exported",
+    "report_page_total",
+    "report_reference",
+    "report_signature_date",
+    "report_system_generated",
+    "report_workstation",
+}
+
+# Outside the 800 shared desktop strings, including compact base-language labels.
+ENGLISH_FALLBACK_KEYS = REPORT_KEYS | {
     "alarm_current",
     "alarm_enable_tip",
     "alarm_raw_bit",
@@ -137,25 +142,10 @@ ENGLISH_FALLBACK_KEYS = {
     "alarm_word",
     "audit_actor",
     "audit_all_actions",
-    "audit_approved_values",  # Customer reports offer Chinese and English.
-    # The configuration Audit presentation adds reviewed Chinese and English captions.
-    "audit_camera_id",
+    "audit_approved_values",
     "audit_completed",
-    "audit_config_missing_file",
-    "audit_config_detail_unavailable",
-    "audit_config_source_changed",
-    "audit_config_no_field_values",
-    "audit_config_summary_incomplete",
-    "audit_config_unaligned",
-    "audit_config_unreadable",
     "audit_id",
-    "audit_plc_values_omitted",  # Customer reports offer Chinese and English.
-    "audit_recorded_after",
-    "audit_recorded_before",
-    "audit_recorded_requested",
     "audit_remarks",
-    "audit_slot_number",
-    "audit_source_mode",
     "batch_edit_idle",
     "batch_edit_info",
     "batch_first_run",
@@ -165,59 +155,23 @@ ENGLISH_FALLBACK_KEYS = {
     "batch_inspection_span",
     "batch_recent_run",
     "batch_recent_run_hint",
-    "customer_accounts_missing",
-    "customer_alarm_period",
-    "customer_audit_account",
-    "customer_audit_before",
-    "customer_audit_capacity",
-    "customer_audit_excluded",
-    "customer_audit_from",
-    "customer_audit_required",
-    "customer_audit_slot",
-    "customer_batch_total",
-    "customer_classification_unavailable",
-    "customer_color",
-    "customer_end",
-    "customer_errors",
-    "customer_first",
-    "customer_last",
-    "customer_length",
-    "customer_prepared",
-    "customer_reviewed",
-    "customer_statistics_unavailable",
-    "export_all",
-    "export_category_totals",
-    "export_none",
-    "export_period",
     "pilot_unknown",
     "plc_four_cycle_hint",
     "plc_mode_four_cycle_short",
     "plc_mode_per_cycle_short",
-    "records_account_id",
     "records_action_code",
     "records_batch_id",
     "records_batch_report",
     "records_definition",
     "records_signal",
     "records_technical",
-    "report_as_of",
-    "report_exported",
-    "report_in_progress",
-    "report_page_total",
-    "report_reference",
-    "report_runs",
-    "report_signature_date",
-    "report_summary",
-    "report_system_generated",
-    "report_workstation",
     "short_auto_login",
     "short_clear_auto_login",
     "short_set_auto_login",
 }
 
-# These workflow captions supplement the shared required catalog. Other locales
-# can use the existing fallback unless the caption is in their safety subset.
-PRIORITY_UI_KEYS = {
+# Captions with additional workflow and operational terminology checks.
+WORKFLOW_KEYS = {
     "records_sort",
     "capsule_filtered",
     "active_recipe",
@@ -256,6 +210,7 @@ PRIORITY_UI_KEYS = {
     "alarm_waiting",
     "alarm_word_tip",
     "archive_folder",
+    "archive_group_hint",
     "archive_save_images",
     "audit_after",
     "audit_before",
@@ -345,6 +300,7 @@ PRIORITY_UI_KEYS = {
     "plc_base_address",
     "plc_commit_observation",
     "plc_group_hint",
+    "plc_group_sync_issue",
     "plc_merge_count",
     "plc_merge_count_tip",
     "plc_merge_unsupported",
@@ -439,6 +395,7 @@ PRIORITY_UI_KEYS = {
     "report_cancelled",
     "records_entire_batch",
     "report_failed",
+    "report_font_error",
     "report_inspected",
     "report_interrupted",
     "report_no_batches",
@@ -492,7 +449,7 @@ ADDITIONAL_SAFETY_KEYS = {
     "process_apply_required",
     "start_vision_dirty",
 }
-ADDITIONAL_SAFETY_LANGUAGES = ("uk", "pt-PT", "ms")
+
 
 # Operational text promoted from optional fallback. The other maintained
 # workflows keep their existing coverage requirements.
@@ -537,6 +494,7 @@ OPERATIONAL_UI_KEYS = {
     "plc_base_address",
     "plc_commit_observation",
     "plc_group_hint",
+    "plc_group_sync_issue",
     "plc_merge_count",
     "plc_merge_count_tip",
     "plc_merge_unsupported",
@@ -574,31 +532,12 @@ OPERATIONAL_UI_KEYS = {
     "web_restart_restored",
 }
 
-# Retain truthful English for these specific technical explanations until their
-# translation can be reviewed confidently. This is not a whole-locale exemption.
-OPERATIONAL_REVIEW_KEYS = {
-    "pilot_channels_help",
-    "plc_commit_observation",
-    "plc_group_hint",
-    "plc_modbus_base_hint",
-    "status_running_tip",
-}
-OPERATIONAL_REVIEW_BY_LANGUAGE: dict[Language, set[str]] = {
-    "am": OPERATIONAL_REVIEW_KEYS,
-    "ha": OPERATIONAL_REVIEW_KEYS,
-    "km": OPERATIONAL_REVIEW_KEYS,
-    "mg": OPERATIONAL_REVIEW_KEYS,
-    "si": OPERATIONAL_REVIEW_KEYS,
-    "ti": OPERATIONAL_REVIEW_KEYS,
-    "tk": {"pilot_channels_help", "plc_commit_observation", "plc_group_hint"},
-    "zu": OPERATIONAL_REVIEW_KEYS,
-}
-
 
 def test_operational_translations_preserve_protocol_and_outcome_boundaries() -> None:
     for language in LANGUAGES:
         for key, tokens in (
             ("plc_group_hint", ("Basler", "FINS/TCP", "W49", "W149")),
+            ("plc_group_sync_issue", ("PLC",)),
             ("plc_commit_observation", ("PLC",)),
             ("comm_local_write", ("PLC",)),
             ("status_running_tip", ("WR", "0", "1")),
@@ -647,6 +586,7 @@ def test_operational_regional_spelling_and_meaningful_joiners() -> None:
 RECIPE_WORKFLOW_KEYS = {
     "active_recipe",
     "archive_folder",
+    "archive_group_hint",
     "archive_save_images",
     "length_numeric_entry",
     "length_sample",
@@ -707,58 +647,6 @@ RECIPE_WORKFLOW_KEYS = {
     "recipe_reprepare",
     "recipe_reprepare_hint",
     "select_saved_recipe",
-}
-
-# Exact technical wording still requiring confident native-language review.
-RECIPE_REVIEW_BY_LANGUAGE: dict[Language, set[str]] = {
-    "am": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_value_hint",
-    },
-    "ha": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_value_hint",
-    },
-    "km": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_value_hint",
-    },
-    "mg": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_value_hint",
-    },
-    "si": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_close_comp_short",
-        "process_close_compensation",
-        "process_close_phase",
-        "process_compensation",
-        "process_open_comp_short",
-        "process_open_compensation",
-        "process_open_phase",
-        "process_phase",
-        "process_value_hint",
-    },
-    "ti": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_value_hint",
-    },
-    "tk": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_value_hint",
-    },
-    "zu": {
-        "preview_ambiguous_body",
-        "preview_scope_tip",
-        "process_value_hint",
-    },
 }
 
 
@@ -899,6 +787,7 @@ RECORDS_WORKFLOW_KEYS = {
     "report_cancelled",
     "records_entire_batch",
     "report_failed",
+    "report_font_error",
     "report_inspected",
     "report_interrupted",
     "report_no_batches",
@@ -918,85 +807,114 @@ RECORDS_WORKFLOW_KEYS = {
     "vision.sources",
 }
 
-# Keep uncertain timing, attribution and completeness explanations in English.
-RECORDS_REVIEW_BY_LANGUAGE: dict[Language, set[str]] = {
-    "am": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-    "ha": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-    "km": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-    "mg": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-    "si": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-    "ti": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-    "tk": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-    "zu": {
-        "batch_duration_help",
-        "history_clock",
-        "records_audit_scope",
-    },
-}
+
+def test_support_priorities_cover_each_language_exactly_once() -> None:
+    assigned = PRIMARY_LANGUAGES + REGIONAL_LANGUAGES + BASIC_LANGUAGES
+    assert Counter(assigned) == Counter(LANGUAGES)
+    assert {"zh", "en"} <= set(PRIMARY_LANGUAGES)
+    assert REGIONAL_LANGUAGES and BASIC_LANGUAGES
 
 
-def test_maintained_translation_coverage_has_only_reviewed_exceptions() -> None:
-    maintained = (
-        STRINGS.keys()
-        - ENGLISH_FALLBACK_KEYS
-        - TECHNICAL_TOKEN_KEYS
-        - OPTIONAL_NATIVE_KEYS
-    )
-    assert len(maintained) == 754
+def test_every_language_covers_all_maintained_workflows() -> None:
+    maintained = STRINGS.keys() - ENGLISH_FALLBACK_KEYS - TECHNICAL_TOKEN_KEYS
+    assert len(maintained) == 800
     assert {"records_ng_capsules", "previous_capsule", "next_capsule"} <= maintained
     groups = (
-        (OPERATIONAL_UI_KEYS, OPERATIONAL_REVIEW_BY_LANGUAGE, 75),
-        (RECIPE_WORKFLOW_KEYS, RECIPE_REVIEW_BY_LANGUAGE, 62),
-        (RECORDS_WORKFLOW_KEYS, RECORDS_REVIEW_BY_LANGUAGE, 153),
+        (OPERATIONAL_UI_KEYS, 76),
+        (RECIPE_WORKFLOW_KEYS, 63),
+        (RECORDS_WORKFLOW_KEYS, 154),
     )
     covered: set[str] = set()
-    for keys, _, count in groups:
+    for keys, count in groups:
         assert len(keys) == count
-        assert keys <= PRIORITY_UI_KEYS and keys <= maintained
+        assert keys <= WORKFLOW_KEYS and keys <= maintained
         assert not keys & covered
         covered.update(keys)
 
     for language, translations in EXTRA_STRINGS.items():
-        exceptions: set[str] = set()
-        for keys, reviewed, _ in groups:
-            missing = keys - translations.keys()
-            assert missing == reviewed.get(language, set()), (language, missing)
-            exceptions.update(missing)
-        assert maintained - translations.keys() == exceptions, language
-        assert (
-            OPTIONAL_NATIVE_KEYS - OPTIONAL_NATIVE_KEYS_BY_LANGUAGE.get(language, set())
-            <= translations.keys()
-        ), language
-        for key in exceptions:
-            assert text(key, language) == STRINGS[key][1], (language, key)
+        assert maintained <= translations.keys(), (
+            language,
+            maintained - translations.keys(),
+        )
+
+
+def test_operator_prompts_and_configuration_notices_are_localized() -> None:
+    for language, translations in EXTRA_STRINGS.items():
+        for key in (
+            "batch_review_confirmation",
+            "report_interrupted_runs",
+            "report_faulted_runs",
+            "export_all",
+            "batch_review_name_required",
+            "batch_review_changed",
+            "report_summary",
+            "customer_batch_total",
+            "customer_accounts_missing",
+            "customer_statistics_unavailable",
+            "audit_config_detail_unavailable",
+            "audit_config_source_changed",
+            "report_certificate_expiring",
+        ):
+            assert translations[key] != STRINGS[key][1], (language, key)
+        for group in (
+            ("export_all", "capsule_filtered", "ng"),
+            ("customer_first", "customer_last"),
+            ("batch_review_meaning", "batch_review_confirmation"),
+            ("report_interrupted_runs", "report_faulted_runs"),
+            (
+                "report_stopped",
+                "report_interrupted",
+                "report_in_progress",
+                "state_FAULT",
+            ),
+            ("save", "identity_full_name", "identity_set_name"),
+            ("report_started", "customer_end"),
+            (
+                "audit_recorded_before",
+                "audit_recorded_after",
+                "audit_recorded_requested",
+            ),
+            ("audit_config_missing_file", "audit_config_unreadable"),
+            (
+                "process_open_phase",
+                "process_close_phase",
+                "process_open_compensation",
+                "process_close_compensation",
+            ),
+        ):
+            assert len({text(k, language) for k in group}) == len(group), (
+                language,
+                group,
+            )
+
+
+def test_counted_notices_use_the_localized_template_for_singular_and_plural() -> None:
+    from capsule_vision.application.inspection_summary import (
+        InspectionSummary,
+        SummaryRun,
+    )
+
+    for count in (1, 2):
+        runs = tuple(
+            SummaryRun(str(i), i, 1, 2, outcome, False, "Operator", (2, 1, 1))
+            for i, outcome in enumerate(("interrupted", "fault") * count, 1)
+        )
+        summary = InspectionSummary(
+            "id", "QA", "", "", "", 1, 2, (4 * count, 2 * count, 2 * count), count, runs
+        )
+        for language in LANGUAGES:
+            assert list(summary.notices(language)) == [
+                text(key, language).format(count=count)
+                for key in (
+                    "report_interrupted_runs",
+                    "report_faulted_runs",
+                    "customer_errors",
+                )
+            ]
+        for note in summary.notices("en"):
+            assert note.endswith(f": {count}")
+    assert text("preview_measurement_error", "en").format(count=1).endswith(": 1")
+    assert text("alarm_lost", "en").format(count=1).endswith(": 1")
 
 
 def test_recipe_terms_keep_preview_preparation_and_application_distinct() -> None:
@@ -1026,8 +944,7 @@ def test_recipe_terms_keep_preview_preparation_and_application_distinct() -> Non
             "process_view_plc",
         ):
             assert "PLC" in text(key, language), (language, key)
-        if language != "zh":
-            assert "EMPTY" in text("preview_scope_tip", language)
+        assert "EMPTY" in text("preview_scope_tip", language)
         hint = text("process_value_hint", language).format(
             name="QA_{CAM1}_用户", minimum=-20, maximum=150, addresses="D102–D103"
         )
@@ -1035,6 +952,11 @@ def test_recipe_terms_keep_preview_preparation_and_application_distinct() -> Non
             value in hint
             for value in ("QA_{CAM1}_用户", "-20", "150", "D102–D103", "-")
         )
+        # Check the instruction, without matching digits or the minus sign
+        # in the formatted parameter name, range or PLC address.
+        instruction = hint.split("D102–D103", 1)[1]
+        for token in ("-", "0", "PLC", text("nav_inspect", language)):
+            assert token in instruction, (language, token)
         for key in ("process_set_count", "process_override_count"):
             assert "17" in text(key, language).format(count=17)
 
@@ -1053,7 +975,7 @@ def test_recipe_regional_terms_and_latin_script_identities() -> None:
 
 def test_identity_ui_has_complete_native_coverage() -> None:
     assert IDENTITY_UI_KEYS == {key for key in STRINGS if key.startswith("identity_")}
-    assert not IDENTITY_UI_KEYS & (ENGLISH_FALLBACK_KEYS | PRIORITY_UI_KEYS)
+    assert not IDENTITY_UI_KEYS & (ENGLISH_FALLBACK_KEYS | WORKFLOW_KEYS)
     for language in LANGUAGES:
         values = (
             {
@@ -1225,33 +1147,6 @@ EXPECTED_LANGUAGE_NAMES: dict[Language, str] = {
     "my": "မြန်မာဘာသာ",
     "lo": "ພາສາລາວ",
     "he": "עברית",
-}
-
-# Current coverage rules, independent of language insertion order. These specific
-# captions and technical explanations may use English in the named catalogs;
-# all other nontechnical/non-English-only keys require an authored value.
-OPTIONAL_NATIVE_KEYS = {
-    "history_segment_observed",
-    "module_id",
-    "recipe_id",
-    "reference",
-    "roi_applied",
-    "roi_recipe_save",
-    "save_machine_first",
-}
-
-OPTIONAL_NATIVE_KEYS_BY_LANGUAGE: dict[Language, set[str]] = {
-    "ja": OPTIONAL_NATIVE_KEYS,
-    "ko": OPTIONAL_NATIVE_KEYS,
-    "es": OPTIONAL_NATIVE_KEYS,
-    "pt-BR": OPTIONAL_NATIVE_KEYS,
-    "it": OPTIONAL_NATIVE_KEYS,
-    "id": OPTIONAL_NATIVE_KEYS,
-    "fr": OPTIONAL_NATIVE_KEYS,
-    "de": OPTIONAL_NATIVE_KEYS,
-    "ru": OPTIONAL_NATIVE_KEYS,
-    "tr": OPTIONAL_NATIVE_KEYS,
-    "zh-TW": OPTIONAL_NATIVE_KEYS,
 }
 
 
@@ -1436,23 +1331,14 @@ def test_new_catalogs_use_the_requested_writing_systems() -> None:
 
 def test_language_identities_and_current_catalog_coverage() -> None:
     assert get_args(Language.__value__) == LANGUAGES == tuple(EXPECTED_LANGUAGE_NAMES)
-    assert len(STRINGS) == 858
+    assert len(STRINGS) == 869
     assert LANGUAGE_NAMES == EXPECTED_LANGUAGE_NAMES
     assert set(LANGUAGE_LABELS) == set(LANGUAGES)
     assert (
-        OPTIONAL_NATIVE_KEYS
-        | ENGLISH_FALLBACK_KEYS
-        | PRIORITY_UI_KEYS
-        | TECHNICAL_TOKEN_KEYS
-        <= STRINGS.keys()
+        ENGLISH_FALLBACK_KEYS | WORKFLOW_KEYS | TECHNICAL_TOKEN_KEYS <= STRINGS.keys()
     )
-    assert not ENGLISH_FALLBACK_KEYS & PRIORITY_UI_KEYS
-    assert ADDITIONAL_SAFETY_KEYS <= PRIORITY_UI_KEYS
-    assert (
-        set(PRIORITY_UI_LANGUAGES) | set(ADDITIONAL_SAFETY_LANGUAGES)
-        <= EXTRA_STRINGS.keys()
-    )
-    assert OPTIONAL_NATIVE_KEYS_BY_LANGUAGE.keys() <= EXTRA_STRINGS.keys()
+    assert not ENGLISH_FALLBACK_KEYS & WORKFLOW_KEYS
+    assert ADDITIONAL_SAFETY_KEYS <= WORKFLOW_KEYS
     exceptions = {
         "zh": "中文",
         "zh-TW": "繁中",
@@ -1470,7 +1356,10 @@ def test_language_identities_and_current_catalog_coverage() -> None:
     for language, native_name in EXPECTED_LANGUAGE_NAMES.items():
         assert is_language(language) and LANGUAGE_NAMES[language] == native_name
         if language not in ("zh", "en"):
-            assert not ENGLISH_FALLBACK_KEYS & EXTRA_STRINGS[language].keys(), language
+            expected: set[str] = REPORT_KEYS if language in PRIMARY_LANGUAGES else set()
+            assert ENGLISH_FALLBACK_KEYS & EXTRA_STRINGS[language].keys() == expected, (
+                language
+            )
 
 
 def test_setup_guidance_and_recorded_recipe_recovery_are_distinct() -> None:
@@ -1613,20 +1502,35 @@ def test_display_order_is_separate_from_saved_language_identities() -> None:
 
 
 def test_ack_and_preview_keep_protocol_terms() -> None:
-    for language, translations in EXTRA_STRINGS.items():
-        assert "ACK" in text("plc_next_start", language), language
-        if "preview_scope_tip" not in translations:
-            assert "Occupancy" in text("preview_scope_tip", language), language
+    for language in LANGUAGES:
+        for key in ("plc_next_start", "plc_commit_observation", "comm_local_write"):
+            assert "ACK" in text(key, language), (language, key)
+        assert "EMPTY" in text("preview_scope_tip", language), language
+
+
+def test_next_start_hints_use_localized_action_names() -> None:
+    for language in LANGUAGES:
+        if language in ("en", "de"):
+            continue
+        for key in (
+            "plc_group_hint",
+            "plc_next_start",
+            "plc_enabled",
+            "service_next_start",
+            "pending_recipe",
+            "roi_applied",
+        ):
+            assert "Start" not in text(key, language), (language, key)
 
 
 def test_localized_operational_text_preserves_codes_and_distinctions() -> None:
-    for language in PRIORITY_UI_LANGUAGES:
+    for language in EXTRA_STRINGS:
         for key, tokens in (
             ("plc_group_hint", ("Basler", "FINS/TCP", "W49", "W149")),
             ("plc_commit_observation", ("ACK", "PLC")),
             ("comm_local_write", ("ACK", "PLC")),
             ("status_running_tip", ("WR", "0", "1")),
-            ("status_fault_tip", ("FAULT", "0", "1")),
+            ("status_fault_tip", ("FAULT", "1")),
             ("history_cycle_disabled", ("DISABLED",)),
             ("history_cycle_unknown", ("UNKNOWN",)),
             ("records_invalid_date", ("YYYY-MM-DD",)),
@@ -1643,6 +1547,20 @@ def test_localized_operational_text_preserves_codes_and_distinctions() -> None:
             ("report_writing", "report_saved", "report_failed", "report_cancelled"),
         ):
             assert len({text(key, language) for key in keys}) == len(keys), language
+    # Check the zero-state warning in primary languages and previously reviewed variants.
+    for language in (
+        *PRIMARY_LANGUAGES,
+        "my",
+        "lo",
+        "he",
+        "fa",
+        "ur",
+        "lzh",
+        "nl",
+        "pl",
+    ):
+        zero = "Zero" if language in ("en", "pt-PT") else "0"
+        assert zero in text("status_fault_tip", language)
     preview_presence: tuple[tuple[Language, str], ...] = (
         ("zh-TW", "不執行占位判定"),
         ("lzh", "不驗其有無"),
@@ -1721,10 +1639,9 @@ def test_full_native_catalogs_and_safety_wording(
     explicit_read: str,
 ) -> None:
     authored = EXTRA_STRINGS[language]
-    assert (
-        authored.keys() == STRINGS.keys() - ENGLISH_FALLBACK_KEYS - TECHNICAL_TOKEN_KEYS
-    )
-    assert OPTIONAL_NATIVE_KEYS <= authored.keys()
+    assert authored.keys() == (
+        STRINGS.keys() - ENGLISH_FALLBACK_KEYS - TECHNICAL_TOKEN_KEYS
+    ) | (REPORT_KEYS if language in PRIMARY_LANGUAGES else set())
     for key, caption in authored.items():
         assert any(
             script[0] <= char <= script[1] and char.isalpha() for char in caption
@@ -1750,7 +1667,7 @@ def test_literary_chinese_preserves_critical_operational_distinctions() -> None:
 
 def test_vietnamese_ack_does_not_confirm_physical_product_rejection() -> None:
     assert text("plc_next_start", "vi") == (
-        "Chỉ áp dụng cấu hình đã lưu ở lần Start tới; "
+        "Lần khởi động tiếp theo chỉ áp dụng cấu hình đã lưu. "
         "ACK không xác nhận sản phẩm đã thực sự bị loại bỏ."
     )
 
@@ -1783,8 +1700,10 @@ def test_nepali_unsaved_and_failed_save_are_not_safety_or_success_claims() -> No
 
 def test_sinhala_start_spelling_preserves_next_start_and_failure_states() -> None:
     assert text("start", "si") == "පරීක්ෂාව ආරම්භ කරන්න"
-    assert text("plc_enabled", "si") == "සක්‍රිය · ඊළඟ ආරම්භය"
-    assert text("plc_starting", "si") == "සක්‍රිය · ආරම්භ කරමින්"
+    assert text("plc_enabled", "si") == "ඊළඟ පරීක්ෂණ ධාවනය ආරම්භයේදී PLC වෙත ප්‍රතිඵල යැවීම ඇරඹේ"
+    assert text("replay_start", "si") == "ආරම්භ කරන්න"
+    assert text("service_next_start", "si") == "ඊළඟ ධාවනය"
+    assert text("plc_starting", "si") == "PLC වෙත ප්‍රතිඵල යැවීමේ සේවාව ආරම්භ වෙමින් පවතී"
     assert text("startup_error", "si") == "ආරම්භය අසාර්ථක"
 
 
@@ -2048,9 +1967,14 @@ def test_technical_fallback_tracks_english_without_changing_native_text(
 
 def test_english_details_preserve_operational_limits() -> None:
     assert "PLC consumption" in text("comm_local_write", "en")
-    assert "without Occupancy" in text("preview_scope_tip", "en")
-    assert "not physical capsules" in text("channel_count_help", "en")
-    assert "not exposure time" in text("history_clock", "en")
+    assert "without a presence check" in text("preview_scope_tip", "en")
+    counting = text("channel_count_help", "en")
+    assert "Each channel inspection counts once" in counting
+    assert "same capsule can be counted more than once" in counting
+    clock = text("history_clock", "en")
+    assert "timestamps cycle completion" in clock
+    assert "Camera exposure time is not shown" in clock
+    assert "Storage is limited" in clock and "records may be incomplete" in clock
     assert "Trusted networks only" in text("web_boundary", "en")
 
 
@@ -2144,7 +2068,13 @@ def test_unknown_key_fails_before_optional_translation_fallback(
 
 
 def test_catalog_literals_have_no_duplicate_language_or_text_keys() -> None:
-    for resource in (base_resources, language_resources, translation_resources):
+    for resource in (
+        base_resources,
+        language_resources,
+        translation_resources,
+        audit_wording,
+        audit_translations,
+    ):
         assert resource.__file__ is not None
         module = ast.parse(Path(resource.__file__).read_text(encoding="utf-8"))
         for statement in module.body:
@@ -2162,11 +2092,13 @@ def test_catalog_literals_have_no_duplicate_language_or_text_keys() -> None:
                 "LANGUAGE_NAMES",
                 "LANGUAGE_LABELS",
                 "EXTRA_STRINGS",
+                "AUDIT_CAPTIONS",
+                "AUDIT_TRANSLATIONS",
             ):
                 catalog = statement.value
                 assert isinstance(catalog, ast.Dict)
                 mappings = [catalog]
-                if target.id == "EXTRA_STRINGS":
+                if target.id in ("EXTRA_STRINGS", "AUDIT_TRANSLATIONS"):
                     for value in catalog.values:
                         assert isinstance(value, ast.Dict)
                         mappings.append(value)
@@ -2192,6 +2124,11 @@ def test_literal_ui_translation_consumers_have_catalog_keys() -> None:
                 and isinstance(key := node.args[0], ast.Constant)
             ):
                 assert key.value in STRINGS, (path.name, node.lineno, key.value)
+                assert key.value not in ENGLISH_FALLBACK_KEYS, (
+                    path.name,
+                    node.lineno,
+                    key.value,
+                )
 
 
 def test_generated_localization_keys_remain_reachable_in_every_language() -> None:
@@ -2254,6 +2191,7 @@ def test_generated_localization_keys_remain_reachable_in_every_language() -> Non
             "tolerance",
         )
     )
+    assert not keys & ENGLISH_FALLBACK_KEYS
     for key in keys:
         assert key in STRINGS, key
         for language in LANGUAGES:
@@ -2339,7 +2277,7 @@ def test_traditional_chinese_uses_reviewed_industrial_terms() -> None:
         ("source_connected", "已連線"),
         ("comm_timeout", "逾時（秒）"),
         ("cache_prepare", "準備 TensorRT 快取"),
-        ("plc_reporting", "生產結果回報"),
+        ("plc_reporting", "將檢測結果回報至 PLC"),
         ("comm_effective_endpoint", "實際目標"),
         ("batch_select", "設定批號"),
         ("alarm_stale_values", "歷史值 · 非目前讀值"),

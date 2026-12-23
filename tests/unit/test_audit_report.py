@@ -57,8 +57,9 @@ from capsule_vision.application.identity_models import (
 from capsule_vision.application.inspection_summary import ReviewSignature
 from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.application.report_content import AuditReportRow, ReportData
+from capsule_vision.localization.audit_wording import audit_text, has_approved_wording
 from capsule_vision.localization.catalog import AUDIT_ACTIONS, text
-from capsule_vision.localization.languages import LANGUAGES, Language
+from capsule_vision.localization.languages import LANGUAGES, PRIMARY_LANGUAGES, Language
 
 
 def operation(
@@ -79,15 +80,15 @@ def operation(
 @pytest.mark.parametrize("language", ("zh", "en"))
 def test_audit_action_captions_cover_all_recorded_codes(language: Language) -> None:
     captions = {
-        "session.login": ("登录", "Sign in"),
+        "session.login": ("登录", "Log in"),
         "session.auto_login": ("启动时自动登录", "Startup auto-login"),
-        "session.logout": ("退出登录", "Logout"),
+        "session.logout": ("退出登录", "Log out"),
         "account.create": ("创建账户", "Create account"),
         "account.full_name": ("姓名", "Full name"),
         "batch.review": ("复核", "Review"),
         "account.enabled": ("更改账户状态", "Change account status"),
-        "account.role": ("更改角色", "Change Role"),
-        "account.change_password": ("修改密码", "Change Password"),
+        "account.role": ("更改角色", "Change role"),
+        "account.change_password": ("修改密码", "Change password"),
         "account.reset_password": ("重置为临时密码", "Reset to temporary password"),
         "account.set_auto_login": (
             "授权启动时自动登录",
@@ -99,33 +100,36 @@ def test_audit_action_captions_cover_all_recorded_codes(language: Language) -> N
         ),
         "production.start": ("启动检测", "Start inspection"),
         "production.stop": ("停止检测", "Stop inspection"),
-        "production.recipe": ("选择生产配方", "Select Production Recipe"),
-        "batch.select": ("选择批次", "Select Batch"),
-        "batch.end": ("结束批次选择", "End Batch selection"),
-        "batch.information": ("编辑批次信息", "Edit Batch information"),
-        "production.clear_statistics": ("清零统计", "Clear Statistics"),
-        "recipe.save": ("保存配方定义", "Save Recipe definition"),
-        "recipe.delete": ("删除配方", "Delete Recipe"),
-        "model.stage": ("暂存并检查模型", "Stage Model import"),
-        "model.publish": ("发布模型", "Publish Model"),
+        "production.recipe": ("选择生产配方", "Select production recipe"),
+        "batch.select": ("选择批次", "Select batch"),
+        "batch.end": ("结束批次选择", "End batch selection"),
+        "batch.information": ("编辑批次信息", "Edit batch information"),
+        "production.clear_statistics": ("清零统计", "Clear statistics"),
+        "recipe.save": ("保存配方定义", "Save recipe definition"),
+        "recipe.delete": ("删除配方", "Delete recipe"),
+        "model.stage": ("暂存并检查模型", "Stage and check model"),
+        "model.publish": ("发布模型", "Publish model"),
         "model.import": ("模型导入", "Model import"),
-        "model.rename": ("重命名模型", "Rename Model"),
-        "model.delete": ("删除模型", "Delete Model"),
-        "model.cache": ("准备模型缓存", "Prepare Model cache"),
-        "vision.sources": ("保存相机源设置", "Save camera source settings"),
+        "model.rename": ("重命名模型", "Rename model"),
+        "model.delete": ("删除模型", "Delete model"),
+        "model.cache": ("准备模型缓存", "Prepare model cache"),
+        "vision.sources": ("保存图像源设置", "Save image source settings"),
         "vision.layout": ("保存设备布局", "Save machine layout"),
         "alarm_definitions.create": ("创建本地报警文件", "Create local alarm file"),
-        "communication.save": ("保存通讯设置", "Save communication settings"),
-        "communication.web_power": ("保存 Web 启用选项", "Save Web on/off setting"),
-        "plc.write": ("手动 PLC 写入", "Manual PLC write"),
-        "recipe.process_apply": ("应用配方 PLC 参数", "Apply Recipe PLC values"),
+        "communication.save": ("保存通信设置", "Save communication settings"),
+        "communication.web_power": ("保存 Web 开关设置", "Save Web on/off setting"),
+        "plc.write": ("手动写入 PLC", "Manual PLC write"),
+        "recipe.process_apply": (
+            "应用配方中的 PLC 参数",
+            "Apply recipe settings to PLC",
+        ),
         "recipe.process_value": (
             "写入并回读工艺参数",
-            "Write and read back process value",
+            "Write and read back process parameter",
         ),
         "security.admission": ("操作授权检查", "Command authorization check"),
         "security.storage": ("账户存储异常", "Account storage issue"),
-        "history.storage": ("生产历史存储异常", "Production History storage issue"),
+        "history.storage": ("生产记录存储异常", "Production history storage issue"),
         "preferences.save": ("保存应用首选项", "Save application preferences"),
     }
     assert len(captions) == 39 and set(captions) == set(AUDIT_ACTIONS) | set(
@@ -157,7 +161,7 @@ def test_audit_action_captions_cover_all_recorded_codes(language: Language) -> N
         "failed": ("失败", "Failed"),
         "denied": ("已拒绝", "Denied"),
         "stale": ("请求已失效", "Superseded"),
-        "cancelled": ("已取消", "Cancelled"),
+        "cancelled": ("已取消", "Canceled"),
         "uncertain": ("执行结果不确定", "Execution uncertain"),
         "unresolved": ("无完成记录", "No completion recorded"),
     }.items():
@@ -167,15 +171,23 @@ def test_audit_action_captions_cover_all_recorded_codes(language: Language) -> N
 
 def test_audit_captions_leave_shared_keys_and_other_ui_languages_intact() -> None:
     assert text("replay_start", "en") == "Start"
-    assert text("identity_login", "en") == "Login"
+    assert text("identity_login", "en") == "Log in"
     assert text("product_code", "en") == "Product code (optional)"
     assert text("audit_denied", "zh") == "权限不足"
-    assert text("records_uncertain", "en") == "Uncertain"
+    assert text("records_uncertain", "en") == "Outcome uncertain"
     start = AuditRecord(
         1, operation("production.start", "run-id", 0), "success", "", ""
     )
     for language in LANGUAGES:
-        if language in ("zh", "en"):
+        assert has_approved_wording(language) == (language in PRIMARY_LANGUAGES)
+        if language in PRIMARY_LANGUAGES:
+            assert target_caption(start, language) == text("records_run", language)
+            assert action_caption(
+                start.operation, language, customer=True
+            ) == audit_text("replay_start", language)
+            assert outcome_caption("unresolved", language) == audit_text(
+                "audit_unresolved", language
+            )
             continue
         for action in set(AUDIT_ACTIONS) | set(ACTION_CAPTIONS):
             op = operation(action, "", 0)
@@ -742,7 +754,7 @@ def test_configuration_uses_recorded_sides_when_comparison_is_incomplete(
             "Requested value" if paired else "Recorded value · Requested"
         )
     assert ("Before: Diagnostics" in detail) == unaligned
-    assert ("Some fields could not be aligned reliably." in detail) == unaligned
+    assert ("Some fields could not be matched reliably." in detail) == unaligned
     assert (
         "16 fields, 96 characters per value and 2048 characters per side" in detail
     ) == incomplete
@@ -970,7 +982,7 @@ def test_unbatched_scope_and_missing_batch_never_broaden_to_all_records(
         AuditReportRequest(RecordsScope(unbatched=True)), output, "en"
     ).result(WAIT)
     body = pdf_text(output)
-    assert "Production Run" in body
+    assert "Production run" in body
     with pytest.raises(ValueError, match="Batch is unavailable"):
         app.export_report(
             AuditReportRequest(RecordsScope(batch="missing")),

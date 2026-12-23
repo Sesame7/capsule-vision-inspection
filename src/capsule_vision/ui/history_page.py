@@ -81,7 +81,7 @@ _CYCLE_COLUMNS = (
     ("short_time", "12-31 23:59:59.999", "12-31 23:59:59.999", 1),
     ("records_cycle", "999999", "999999", 1),
     ("history_group", "999999 · 4/4", "999999 · 4/4", 1),
-    ("batch_id", "LOT-20261020-003", "LOT-20261020-003", 4),
+    ("batch_input", "LOT-20261020-003", "LOT-20261020-003", 4),
     ("page_recipe", "阿莫西林胶囊", "黄色胶囊-规格B-灯检方案", 6),
     (
         "audit_outcome",
@@ -635,7 +635,7 @@ class HistoryPage(QWidget):
             "history_time",
             "history_cycle",
             "history_group",
-            "batch_id",
+            "batch_input",
             "page_recipe",
             "history_result",
         )

@@ -36,6 +36,25 @@ from .image_tools import image_icon, navigation_image_icon
 from .style import Style, theme_colors
 
 
+def set_filter_button_caption(
+    button: QPushButton, field: str, value: str, *, stored: bool
+) -> None:
+    """Fit translated scopes in full and bound only operator-supplied names."""
+    metrics = button.fontMetrics()
+    # Leave space for the search icon and the native button padding.
+    inset = 48
+    width = max(Style.touch, metrics.horizontalAdvance(value) + inset)
+    button.setFixedWidth(min(width, 208) if stored else width)
+    visible = (
+        metrics.elidedText(value, Qt.TextElideMode.ElideRight, button.width() - inset)
+        if stored
+        else value
+    )
+    button.setText(visible.replace("&", "&&"))
+    button.setToolTip(value)
+    button.setAccessibleName(f"{field} · {value}")
+
+
 def _selectable(item: QListWidgetItem | None) -> bool:
     required = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
     return item is not None and (item.flags() & required) == required
@@ -261,21 +280,12 @@ class RecordsFilters(QWidget):
                 self.language,
             )
         )
-        self.batch.setFixedWidth(
-            min(
-                208,
-                max(
-                    Style.touch, self.batch.fontMetrics().horizontalAdvance(value) + 48
-                ),
-            )
+        set_filter_button_caption(
+            self.batch,
+            text("batch_input", self.language),
+            value,
+            stored=bool(self.scope.batch),
         )
-        self.batch.setText(
-            self.batch.fontMetrics().elidedText(
-                value, Qt.TextElideMode.ElideRight, self.batch.width() - 40
-            )
-        )
-        self.batch.setToolTip(value)
-        self.batch.setAccessibleName(text("batch_id", self.language) + " · " + value)
 
     def _open(self) -> None:
         self._search()
@@ -401,7 +411,7 @@ class RecordsFilters(QWidget):
         self.end.set_language(language)
         self.search.setPlaceholderText(text("records_find_batch", language))
         self.search.setAccessibleName(self.search.placeholderText())
-        self.choices.setAccessibleName(text("batch_id", language))
+        self.choices.setAccessibleName(text("batch_input", language))
         for button, icon, key in (
             (self.previous, "previous", "previous_page"),
             (self.next, "next", "next_page"),

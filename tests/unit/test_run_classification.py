@@ -172,7 +172,7 @@ def test_run_categories_reconcile_survive_restart_expiry_and_duplicate_delivery(
             rows = list(data.batch_category_rows())
             assert [r[1:3] for r in rows] == [(87, 12), (58, 8), (29, 4)]
             assert sum(data.categories.values()) > data.positions.channel_ng
-            assert rows[0][0] == "Batch Total" and str(rows[1][0]).startswith("Run 1\n")
+            assert rows[0][0] == "Batch total" and str(rows[1][0]).startswith("Run 1\n")
             assert rows[0][3:5] == (3, 3)
             for column, key in enumerate(names, 3):
                 assert rows[0][column] == data.categories[key]

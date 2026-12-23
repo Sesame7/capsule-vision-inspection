@@ -670,8 +670,11 @@ class RecipePage(QWidget):
         self.archive_directory.setPlaceholderText(text("archive_folder", language))
         self.archive_directory.setAccessibleName(text("archive_directory", language))
         for key, check in self.archive_checks.items():
-            check.setToolTip(text(f"archive_{key}", language))
-            check.setAccessibleName(check.toolTip())
+            caption = text(f"archive_{key}", language)
+            hint = text("archive_group_hint", language) if key == "ng" else ""
+            check.setAccessibleName(caption)
+            check.setAccessibleDescription(hint)
+            check.setToolTip(f"{caption}\n{hint}" if hint else caption)
         self.label_choices.setAccessibleName(text("recipe_labels", language))
         for mode, button in self.expand_tuning.items():
             button.setToolTip(text("tune_" + mode, language))

@@ -23,7 +23,7 @@ from tests.support.application import WAIT, FakeSession, close, prepared, produc
 from tests.support.business import channel, mixed_result
 from tests.support.capsule_images import camera_image
 from tests.support.production import source_frame
-from tests.support.qt import VISUAL_LANGUAGES, close_window, ensure_test_fonts, until
+from tests.support.qt import close_window, ensure_test_fonts, until
 from tests.support.qt import screen as screen
 
 from capsule_vision.application import (
@@ -55,7 +55,7 @@ from capsule_vision.inspection.production import (
     TechnicalStatus,
 )
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import LANGUAGES, Language
 from capsule_vision.ui.batch_dialog import BatchDialog
 from capsule_vision.ui.camera_card import CameraCard
 from capsule_vision.ui.main_window import MainWindow, PlayerButton
@@ -1101,6 +1101,28 @@ def test_activated_display_name_uses_application_and_available_header_width(
     assert window.snapshot.counters == ProductionCounters()
 
 
+def test_batch_id_field_and_record_headers_share_the_localized_label(
+    screen: tuple[MainWindow, FakeSession],
+) -> None:
+    window, _ = screen
+    for language in LANGUAGES:
+        window.set_language(language)
+        expected = text("batch_input", language)
+        assert window.batch_caption.accessibleName() == expected, language
+        dialog = BatchDialog(window.snapshot, language, window)
+        assert dialog.label.accessibleName() == expected
+        dialog.reject()
+        dialog.deleteLater()
+        assert window.records_filters.choices.accessibleName() == expected
+        for table, column in (
+            (window.history.cycles, 3),
+            (window.ng_capsules.table, 1),
+            (window.alarm_page.table, 4),
+        ):
+            item = table.horizontalHeaderItem(column)
+            assert item and item.text() == expected, language
+
+
 @pytest.mark.parametrize(
     "action",
     [
@@ -1143,7 +1165,7 @@ def test_batch_dialog_applies_only_submitted_input(
     def dismiss(prompt: QMessageBox) -> int:
         prompt.show()
         safe = prompt.defaultButton()
-        assert safe is not None and safe.text() == "Keep Open"
+        assert safe is not None and safe.text() == "Keep open"
         assert prompt.escapeButton() is safe
         if action == "keep_open":
             safe.click()
@@ -1163,8 +1185,13 @@ def test_batch_dialog_applies_only_submitted_input(
         editor.open()
         current, field, submit, end = {
             "zh": ("当前批号", "批号", "设置批号", "结束批次"),
-            "en": ("Current Batch ID", "Batch ID", "Set Batch ID", "End Batch"),
-            "ja": ("現在のロット番号", "ロット", "ロット番号を設定", "ロットを終了"),
+            "en": ("Current batch ID", "Batch ID", "Set batch ID", "End batch"),
+            "ja": (
+                "現在のロット番号",
+                "ロット番号",
+                "ロット番号を設定",
+                "ロットを終了",
+            ),
         }[language]
         assert {w.text() for w in editor.findChildren(QLabel) if w.text()} == {
             current,
@@ -1249,7 +1276,7 @@ def test_unbatched_clear_requires_confirmation_and_refreshes_counts(
     window.bridge.stop()
     until(lambda: window.snapshot.state is ApplicationState.READY)
     before = window.snapshot
-    caption = "清零统计" if language == "zh" else "Clear Statistics"
+    caption = "清零统计" if language == "zh" else "Clear statistics"
 
     def confirm(prompt: QMessageBox) -> int:
         prompt.show()
@@ -2013,7 +2040,7 @@ def _assert_batch_snapshots(
     batch_id: str | None,
     baseline: ProductionApplicationSnapshot,
 ) -> None:
-    caption = text("batch_input" if language in ("zh", "en") else "batch_id", language)
+    caption = text("batch_input", language)
     full_text = f"{caption} {batch_id or '—'}"
     operation_positions: list[QPoint] = []
     for state in (
@@ -2195,7 +2222,7 @@ def test_multilingual_player_captions_fit_without_moving_camera_layout(
     monkeypatch.setattr(
         type(window.bridge), "controls_enabled", property(lambda _: True)
     )
-    for language in VISUAL_LANGUAGES:
+    for language in LANGUAGES:
         slots: tuple[QRect, ...] | None = None
         for paused in (False, True):
             actions = {
@@ -2252,12 +2279,7 @@ def test_multilingual_player_captions_fit_without_moving_camera_layout(
             for button, key in zip(buttons, keys, strict=True):
                 assert isinstance(button, PlayerButton)
                 full = text(key, language)
-                assert button.text() == full or (
-                    button.text().endswith("…")
-                    and full.startswith(button.text().removesuffix("…"))
-                )
-                if language in ("zh", "en", "ja", "it"):
-                    assert button.text() == full
+                assert button.text() == full, (language, key, paused)
                 icon, caption = button.content_rects()
                 assert button.rect().contains(icon) and button.rect().contains(caption)
                 assert icon.bottom() < caption.top()
@@ -2271,11 +2293,17 @@ def test_multilingual_player_captions_fit_without_moving_camera_layout(
                 )
                 assert button.accessibleName() == text(key, language)
                 assert button.toolTip() and not button.icon().isNull()
-                assert window.operation_group.rect().contains(button.geometry())
+                assert window.operation_group.rect().contains(button.geometry()), (
+                    language,
+                    key,
+                    paused,
+                )
             assert len({button.size().toTuple() for button in buttons}) == 1
             assert window.batch_caption.accessibleName() == text(
-                "batch_input" if language in ("zh", "en") else "batch_id", language
+                "batch_input", language
             )
+            assert window.count_basis.isVisible()
+            assert window.count_basis.text() == text("channel_count_help", language)
             assert window.batch_caption.geometry().bottom() < window.batch_label.y()
             assert window.summary.rect().contains(window.operation_group.geometry())
     assert window.bridge.application.snapshot() == before and not session.cycles

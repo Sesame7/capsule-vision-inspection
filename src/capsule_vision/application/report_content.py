@@ -19,6 +19,7 @@ from .defect_records import Category
 from .inspection_summary import HEADERS, InspectionSummary
 from .inspection_summary import Value as Value
 from .models import PilotCounters, ProductionCounters
+from .report_identification import pdf_language
 
 type Row = tuple[Value, ...]
 
@@ -43,7 +44,7 @@ class Table:
 class ReportData:
     def __init__(self, db: sqlite3.Connection, language: Language, cancel: Event):
         self.db, self.cancel = db, cancel
-        self.language: Language = language
+        self.language: Language = pdf_language(language)
         db.row_factory = sqlite3.Row
         self.meta: sqlite3.Row = db.execute("SELECT * FROM meta").fetchone()
         self.scope: str = self.meta["scope"]
@@ -215,7 +216,7 @@ class ReportData:
             return Table(
                 self.t("report_summary"),
                 tuple(self.t(key) for key in HEADERS),
-                (140, 118, 118, 110, 74, 64, 64, 74),
+                (140, 110, 110, 104, 98, 64, 64, 72),
                 self.production_rows(),
                 numeric_columns=(4, 5, 6, 7),
                 emphasize_first=True,

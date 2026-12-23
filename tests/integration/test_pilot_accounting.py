@@ -265,7 +265,9 @@ def test_group_metrics_use_group_duration_and_language_accessibility(
         )
         if language in ("zh", "en"):
             groups, duration = (
-                ("组数", "组耗时") if language == "zh" else ("Groups", "Group time")
+                ("检测组数", "组耗时")
+                if language == "zh"
+                else ("Inspection groups", "Group time")
             )
             assert window.metrics["cycles"][1].text() == groups
             assert window.metrics["processing"][1].text() == duration
@@ -275,6 +277,12 @@ def test_group_metrics_use_group_duration_and_language_accessibility(
         )
         assert window.metrics["channel_ok"][0].text() == "6"
         assert window.metrics["channel_ng"][0].text() == "54"
+        assert window.count_basis.isVisible()
+        assert (
+            window.metrics["channel_ng"][0].accessibleDescription()
+            == window.count_basis.text()
+            == text("pilot_channels_help", language)
+        )
         assert window.metrics["channel_empty"][0].text() == "12"
         assert window.metrics["channel_ng"][1].text() == "NG"
         assert window.metrics["processing"][1].text() == text(
@@ -296,7 +304,7 @@ def test_group_metrics_use_group_duration_and_language_accessibility(
     window.bridge.snapshot_changed.emit(
         replace(snapshot, reporting_mode=ReportingMode.SINGLE_CYCLE)
     )
-    assert window.metrics["cycles"][1].text() == "Groups"
+    assert window.metrics["cycles"][1].text() == "Inspection groups"
     assert window.metrics["processing"][1].text() == "Group time"
     assert window.batch_caption.text() == "Batch ID"
     window.bridge.snapshot_changed.emit(
@@ -304,6 +312,11 @@ def test_group_metrics_use_group_duration_and_language_accessibility(
     )
     assert window.metrics["cycles"][0].text() == "8"
     assert window.metrics["cycles"][1].text() == "Cycles"
+    assert window.count_basis.text() == text("channel_count_help", "en")
+    assert (
+        window.metrics["channel_ng"][0].accessibleDescription()
+        == window.count_basis.text()
+    )
     assert window.metrics["processing"][1].text() == "Δt"
     assert not window.metrics["processing"][0].accessibleDescription()
     assert window.metrics["channel_ok"][0].text() == "24"

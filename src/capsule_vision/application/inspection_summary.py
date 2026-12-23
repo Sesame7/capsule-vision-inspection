@@ -199,12 +199,12 @@ class InspectionSummary:
         if any(r.uncertain for r in self.runs):
             yield text("run_uncertain_totals", language)
         for outcome, key in (
-            ("interrupted", "report_interrupted"),
-            ("fault", "state_FAULT"),
+            ("interrupted", "report_interrupted_runs"),
+            ("fault", "report_faulted_runs"),
         ):
             count = sum(r.outcome == outcome for r in self.runs)
             if count:
-                yield f"{text(key, language)}: {count} {text('report_runs', language)}"
+                yield text(key, language).format(count=count)
         if any(r.username is None for r in self.runs):
             yield text("customer_accounts_missing", language)
         if any(r.counts is None for r in self.runs):

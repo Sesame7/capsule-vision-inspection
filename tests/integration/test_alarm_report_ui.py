@@ -43,7 +43,7 @@ def test_alarm_pdf_scope_language_empty_and_identity(
                 for value in (
                     "Alarm Records Report",
                     "All dates",
-                    "All Batches",
+                    "All batches",
                     "Equipment alarm",
                 )
             )

@@ -108,8 +108,8 @@ def test_scope_snapshot_all_pages_order_and_exact_batch(
     assert {r[2] for r in values} == {
         "Activated",
         "Recovered",
-        "Active on read",
-        "Inactive on read",
+        "Active when read",
+        "Inactive when read",
     }
     assert "Same time" not in str(values) and batch not in str(values)
     # A later event cannot enter an existing snapshot.
@@ -240,9 +240,39 @@ def test_details_unknown_state_and_missing_fields(
         v not in str(values) for v in ("fins_tcp", "W18", "bit 5", "definition/")
     )
     assert values[3][2] == "Unknown" and "Timeout" in str(values[3][1])
-    assert values[4][2] == "Inactive on read" and "communication gap" in str(
+    assert values[4][
+        2
+    ] == "Inactive when read" and "First reading after communication resumed" in str(
         values[4][1]
     )
+
+
+def test_report_names_use_the_snapshot_and_only_the_report_language(
+    tmp_path: Path,
+    owners: tuple[ProductionApplication, LocalIdentity, ProductionHistory],
+) -> None:
+    _, _, history = owners
+    offer(
+        history,
+        [
+            replace(
+                event(),
+                translations=(
+                    ("de", "Luftdruck W18 bit 5 niedrig"),
+                    ("nl", "Lage luchtdruk"),
+                    ("lo", "ຄວາມດັນຕ່ຳ"),
+                ),
+            ),
+            replace(event(1), translations=(("de", "W18 bit 5"),)),
+        ],
+    )
+    path = tmp_path / "names.db"
+    history.capture_alarm_report(AlarmReportRequest(), path, Event()).result(WAIT)
+    assert rows(path, "de")[1][0][1] == event().en
+    name = str(rows(path, "de")[1][1][1])
+    assert name.split() == ["Luftdruck", "niedrig"]
+    assert rows(path, "ja")[1][1][1] == event().en
+    assert rows(path, "nl") == rows(path, "lo") == rows(path, "en")
 
 
 def test_empty_and_legacy_alarm_store(
@@ -260,7 +290,7 @@ def test_empty_and_legacy_alarm_store(
         app.export_report(AlarmReportRequest(RecordsScope(until=1)), path, "en").result(
             WAIT
         )
-    # No translation column is required by the two-language customer report.
+    # A bilingual History store must export without a schema migration.
     close(app)
     with closing(sqlite3.connect(history.path)) as db, db:
         db.execute("ALTER TABLE alarm_events DROP COLUMN translations")
@@ -273,7 +303,7 @@ def test_empty_and_legacy_alarm_store(
             Event(),
             available=True,
         )
-    assert len(rows(tmp_path / "legacy.db")[1]) == 1
+    assert rows(tmp_path / "legacy.db", "ja")[1][0][1] == event().en
 
 
 def test_pending_snapshot_rechecks_session_and_pre_cancel_has_no_file(

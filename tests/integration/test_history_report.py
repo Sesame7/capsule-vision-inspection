@@ -35,7 +35,7 @@ from capsule_vision.application.report_scope import (
 )
 from capsule_vision.communication.reporting import ReportingMode
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import LANGUAGES, PRIMARY_LANGUAGES, Language
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
 from capsule_vision.ui.history_page import HistoryPage
@@ -143,6 +143,30 @@ def batch_pdf_window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]
     finally:
         close_window(window)
         delivery.detach()
+
+
+def test_missing_font_feedback_tracks_ui_language_without_exposing_business_text(
+    batch_pdf_window: MainWindow, tmp_path: Path
+) -> None:
+    window = batch_pdf_window
+    history = window.bridge.application.history
+    assert history is not None
+    batch = history.select_batch("PrivateLot-\U0010fffe").result(WAIT)
+    assert batch
+    action = window.records_export
+    window.records_filters.select_batch(batch.uuid, batch.label)
+    until(lambda: action.isEnabled() and action.batch_label == batch.label)
+    output = tmp_path / "unsupported.pdf"
+    action.click()
+    choose_file(action, output)
+    until(lambda: action.feedback == ("report_font_error", "U+10FFFE"), 12000)
+    for language in LANGUAGES:
+        window.set_language(language)
+        expected = text("report_font_error", language)
+        assert window.event_label.accessibleName() == expected, language
+        assert "U+10FFFE" in window.event_label.toolTip()
+        assert "PrivateLot" not in window.event_label.toolTip()
+    assert not output.exists()
 
 
 @pytest.mark.parametrize(
@@ -438,7 +462,7 @@ def test_direct_pdf_freezes_selected_ng_batch_and_language(
         assert ng.selected_capsule and ng.selected_capsule.key.run == "visible-run"
         action.click()
         chooser = action.chooser
-        lang = "zh" if language == "zh" else "en"
+        lang = language if language in PRIMARY_LANGUAGES else "en"
         assert chooser and Path(chooser.selectedFiles()[0]).name.startswith(
             f"{text('customer_defects', lang)}_{lot.label}_"
         )
@@ -451,10 +475,17 @@ def test_direct_pdf_freezes_selected_ng_batch_and_language(
         choose_file(action, output)
         until(lambda: action.feedback == ("report_saved", str(output)), 12000)
         body = pdf_text(output)
-        assert text("customer_defects", lang) in body and lot.label in body
-        assert other.label not in body
+        # Qt PDF may return the visual order for RTL lines. Check the exact
+        # title and both run numbers, whichever order the reader exposes.
+        title = text("customer_defects", lang)
+        run = text("export_run", lang)
+        assert title in body or (lang == "ar" and title[::-1] in body)
+        assert lot.label in body or (lang == "ar" and "lot Archived" in body)
+        assert "Current" not in body
         for number in (1, 2):
-            assert f"{text('export_run', lang)} {number}" in body
+            assert f"{run} {number}" in body or (
+                lang == "ar" and f"{number} {run[::-1]}" in body
+            )
         tabs.setCurrentWidget(ng)
         until(lambda: bool(ng.table.findItems("90", Qt.MatchFlag.MatchExactly)))
         ng.table.setCurrentItem(ng.table.findItems("90", Qt.MatchFlag.MatchExactly)[0])

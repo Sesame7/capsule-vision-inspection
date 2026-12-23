@@ -1,5 +1,6 @@
 """Customer Alarm event snapshots and text, without inferring occurrences."""
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -10,10 +11,18 @@ from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING
 
-from capsule_vision.configuration.alarm_definitions import CATEGORIES
+from capsule_vision.configuration.alarm_definitions import (
+    CATEGORIES,
+    alarm_label,
+    parse_translations,
+)
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
-from capsule_vision.localization.record_text import readable_value, record_reason
+from capsule_vision.localization.record_text import (
+    COMMUNICATION_GAP_NOTES,
+    readable_value,
+    record_reason,
+)
 
 from .alarm_records import AlarmQuery
 from .records_query import RecordsScope
@@ -62,9 +71,14 @@ def capture(
         raise NoAlarmRecords()
     clauses, args = request.query().conditions(now - 30 * 86400)
     with report_snapshot(db, path, cancel):
+        # Old History stores contain only zh/en. Freeze names as recorded, never
+        # resolve historical events against the current equipment definitions.
+        columns = {row[1] for row in db.execute("PRAGMA main.table_info(alarm_events)")}
+        labels = "translations" if "translations" in columns else "NULL"
         db.execute(
             "CREATE TABLE report.alarm_records AS SELECT "
-            "id,observed,state,zh,en,source,batch_id,batch_label,detail "
+            "id,observed,state,zh,en,source,batch_id,batch_label,detail,signal,"
+            f"{labels} AS translations "
             "FROM main.alarm_events WHERE " + " AND ".join(clauses),
             args,
         )
@@ -135,10 +149,7 @@ def _business_text(value: str) -> str:
 
 
 def details(value: str, name: str, language: Language) -> str:
-    if value in (
-        "First observation after a communication gap",
-        "First valid observation after a communication gap",
-    ):
+    if value.strip() in COMMUNICATION_GAP_NOTES:
         return text("records_after_gap", language)
     reason = record_reason(value, language)
     if reason == value:
@@ -152,6 +163,22 @@ def details(value: str, name: str, language: Language) -> str:
             reason = text(stage + "_error", language)
     reason = _business_text(reason)
     return reason if reason != name else ""
+
+
+def _event_name(row: sqlite3.Row, language: Language) -> str:
+    zh, en = row["zh"], row["en"]
+    if (
+        row["source"] == "application"
+        and row["signal"] == "production_fault"
+        and en == text("report_application_fault", "en")
+        and zh == text("report_application_fault", "zh")
+    ):
+        return text("report_application_fault", language)
+    labels = ()
+    if language not in ("zh", "en") and row["translations"]:
+        labels = parse_translations(json.loads(row["translations"]), zh, en)
+    name = _business_text(alarm_label(language, zh, en, labels))
+    return name or _business_text(en) or text("alarm_name", language)
 
 
 def table(db: sqlite3.Connection, language: Language, meta: sqlite3.Row) -> Table:
@@ -169,9 +196,7 @@ def table(db: sqlite3.Connection, language: Language, meta: sqlite3.Row) -> Tabl
         for row in db.execute(
             "SELECT * FROM alarm_records ORDER BY observed DESC,id DESC"
         ):
-            name = _business_text(row["zh"] if language == "zh" else row["en"]) or text(
-                "alarm_name", language
-            )
+            name = _event_name(row, language)
             detail = details(row["detail"], name, language)
             state = row["state"]
             key = {

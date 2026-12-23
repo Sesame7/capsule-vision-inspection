@@ -349,10 +349,10 @@ def _changes(action: str, value: str, language: Language) -> str:
             r"[a-zA-Z0-9_.-]+: (D[0-9]{1,5}–D[0-9]{1,5} = -?[0-9]{1,10})", value
         )
         return match[1] if match else ""
-    if action == "production.clear_statistics" and re.fullmatch(
-        r"cycles=[0-9]+, groups=[0-9]+", value
-    ):
-        return value
+    if action == "production.clear_statistics":
+        counts = re.fullmatch(r"cycles=([0-9]+), groups=([0-9]+)", value)
+        if counts:
+            return f"{text('short_cycles', language)} = {counts[1]} · {text('pilot_batches', language)} = {counts[2]}"
     return ""
 
 

@@ -373,7 +373,9 @@ def test_startup_feedback_is_localized_with_details_only_in_tooltip(
     window = create_window(startup, delivery)
     window.show()
     try:
-        summary = "相机源配置" if language == "zh" else "Camera-source configuration"
+        summary = (
+            "无法加载图像源设置" if language == "zh" else "Could not load image sources"
+        )
         assert summary in window.recipe_page.status.text()
         assert str(data.sources) in window.recipe_page.status.toolTip()
         assert str(data.sources) in window.event_label.toolTip()
@@ -435,7 +437,10 @@ def test_recipe_directory_permission_error_keeps_localized_navigable_shell(
     try:
         assert window.pages.count() == 5
         assert startup.application.snapshot().state is ApplicationState.UNCONFIGURED
-        assert "Recipe definitions unavailable" in window.recipe_page.status.text()
+        assert (
+            "Could not load recipes. Check data/recipes."
+            in window.recipe_page.status.text()
+        )
         assert "directory denied" in window.recipe_page.status.toolTip()
         assert str(data.recipes) not in window.recipe_page.status.text()
         assert not window.buttons["operation"].isEnabled()

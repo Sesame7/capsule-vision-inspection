@@ -64,10 +64,7 @@ class BatchDialog(QDialog):
         self.label.setMaxLength(2_147_483_647)
         self.label.setText(snapshot.batch_id or "")
         self.label.setMinimumHeight(Style.touch)
-        # Use the existing native Batch caption where a separate input label isn't provided.
-        input_label = text(
-            "batch_input" if language in ("zh", "en") else "batch_id", language
-        )
+        input_label = text("batch_input", language)
         self.label.setAccessibleName(input_label)
         form.addRow(input_label, self.label)
         self.inputs = tuple(QLineEdit() for _ in range(3))

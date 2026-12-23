@@ -306,4 +306,4 @@ def test_bilingual_catalog_and_factual_labels() -> None:
     ):
         assert key in STRINGS
     assert "次数" in text("channel_ok", "zh")
-    assert "occurrences" in text("channel_ng", "en")
+    assert text("channel_ng", "en") == "Channel NG count"

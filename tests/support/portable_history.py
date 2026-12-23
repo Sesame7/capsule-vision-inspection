@@ -142,9 +142,10 @@ def copied_history(workspace: Path) -> CopiedHistory:
                         alarm,
                         observed=old + index,
                         state=state,
-                        detail="First observation after a communication gap"
-                        if state.startswith("observed")
-                        else "",
+                        detail={
+                            "observed_active": "First observation after a communication gap",
+                            "observed_recovered": "First valid observation after a communication gap",
+                        }.get(state, ""),
                     ),
                 )
             )

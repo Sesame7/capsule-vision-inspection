@@ -44,7 +44,7 @@ from capsule_vision.application.records_query import RecordsScope
 from capsule_vision.localization.catalog import text
 from capsule_vision.localization.languages import Language
 
-from .batch_signing import BatchSigningDialog
+from .batch_signing import BatchSigningDialog, position_count_hint
 from .direction import column_heading_alignment, technical_columns
 from .future_delivery import FutureDelivery
 from .history_event_table import RecordsPage, fit_record_columns, record_time
@@ -191,12 +191,17 @@ class BatchesPage(RecordsPage):
         self.table.header().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
-        self.table.header().setTextElideMode(Qt.TextElideMode.ElideRight)
+        self._single_line_width = 0
         self.table.viewport().installEventFilter(self)
         self.table.itemSelectionChanged.connect(self._selection)
         self.table.itemExpanded.connect(self._expand)
         self.table.itemCollapsed.connect(self._collapse)
         root.addWidget(self.table, 1)
+        self.count_basis = QLabel()
+        self.count_basis.setTextFormat(Qt.TextFormat.PlainText)
+        self.count_basis.setWordWrap(True)
+        self.count_basis.setProperty("role", "secondary")
+        root.addWidget(self.count_basis)
         self.metadata = QFrame()
         self.metadata.setObjectName("batchMetadata")
         card = QVBoxLayout(self.metadata)
@@ -239,7 +244,7 @@ class BatchesPage(RecordsPage):
             event.type() in (QEvent.Type.Resize, QEvent.Type.FontChange)
             and watched is self.table.viewport()
         ):
-            fit_record_columns(self.table, _COLUMNS)
+            self._fit_columns(measure=event.type() == QEvent.Type.FontChange)
         if watched is self.metadata and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.FontChange,
@@ -252,6 +257,7 @@ class BatchesPage(RecordsPage):
             self.signing.reject()
         self.language = language
         self.review.setText(text("batch_review_action", language))
+        self.count_basis.setText(position_count_hint(language))
         self.navigation_language(language)
         self.table.setAccessibleName(text("records_batches", language))
         header = self.table.headerItem()
@@ -267,6 +273,28 @@ class BatchesPage(RecordsPage):
                 else column_heading_alignment(self.table, col),
             )
         self._render()
+        self._fit_columns(measure=True)
+
+    def _fit_columns(self, *, measure: bool) -> None:
+        header, item = self.table.header(), self.table.headerItem()
+        available = self.table.viewport().width()
+        # A parent row describes a batch, a child row describes a run. Keep
+        # both parts of their captions visible even on a portrait display.
+        paired = (0, 2)
+        if measure:
+            for col in paired:
+                item.setText(col, text(_COLUMNS[col][0], self.language))
+            self._single_line_width = sum(
+                header.sectionSizeHint(i) for i in range(len(_COLUMNS))
+            )
+        wrap = self._single_line_width > available
+        for col in paired:
+            caption = text(_COLUMNS[col][0], self.language)
+            item.setText(col, caption.replace(" / ", " /\n") if wrap else caption)
+        # Qt elides the entire second line even if both lines fit separately.
+        header.setTextElideMode(
+            Qt.TextElideMode.ElideNone if wrap else Qt.TextElideMode.ElideRight
+        )
         fit_record_columns(self.table, _COLUMNS)
 
     def refresh(self) -> None:

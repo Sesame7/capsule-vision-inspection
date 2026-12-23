@@ -39,7 +39,7 @@ from capsule_vision.communication.operations import (
 from capsule_vision.configuration import load_recipe, save_recipe
 from capsule_vision.localization.audit_wording import audit_text
 from capsule_vision.localization.catalog import text
-from capsule_vision.localization.languages import Language
+from capsule_vision.localization.languages import LANGUAGES, Language, layout_direction
 from capsule_vision.ui.audit_page import AuditPage
 from capsule_vision.ui.bootstrap import create_window
 from capsule_vision.ui.future_delivery import FutureDelivery
@@ -204,7 +204,7 @@ def test_audit_wording_follows_recorded_evidence_in_qt_and_customer_exports(
     )
     requested = "请求值" if zh else "Requested value"
     account = "账户" if zh else "Account"
-    run = "生产运行" if zh else "Production Run"
+    run = "生产运行" if zh else "Production run"
     expected_results = {
         "pending": pending,
         "uncertain": uncertain,
@@ -293,7 +293,7 @@ def test_audit_wording_follows_recorded_evidence_in_qt_and_customer_exports(
             requested,
             "Former Engineer",
             run,
-            "保存通讯设置" if zh else "Save communication settings",
+            "保存通信设置" if zh else "Save communication settings",
         ):
             assert "".join(value.split()) in packed
         for private in (
@@ -516,7 +516,7 @@ def test_misplaced_login_credential_and_historical_payloads_are_private(
                 for secret in (historical, TEST_PASSWORD)
             )
         output = audit_report_texts(app, tmp_path, "en", monkeypatch)
-        assert "TestAdmin" in output and "Sign in" in output
+        assert "TestAdmin" in output and "Log in" in output
         assert "Invalid credentials or account unavailable." in output
         assert historical not in output and TEST_PASSWORD not in output
         assert identity.audit_page(query).result(WAIT) == evidence
@@ -697,6 +697,17 @@ def test_manual_write_audit_shows_complete_qt_values_and_bounded_customer_summar
             assert endpoint.host not in displayed
             assert str(endpoint.destination) not in displayed
 
+        # Mirrored layouts still show register values in ascending address order.
+        first = next(i for i, r in enumerate(page.rows) if r.operation.id == legacy.id)
+        page.table.setCurrentCell(first, 2)
+        for locale in LANGUAGES:
+            if layout_direction(locale) != "rtl":
+                continue
+            window.set_language(locale)
+            displayed = page.details.toPlainText()
+            assert f"\u2066{expected_values[legacy.id]}\u2069" in displayed
+            assert audit_text("identity_audit_incomplete", locale) in displayed
+        window.set_language("en")
         for language in ("en", "zh"):
             output = audit_report_texts(app, tmp_path, language, monkeypatch)
             visible = " ".join(output.split())
@@ -765,8 +776,8 @@ def test_audit_direct_pdf_scope_export_and_empty_feedback(
         end = start.addDays(2)
         window.records_filters.start.set_date(start)
         window.records_filters.end.set_date(end)
-        assert f"Start Date {start.toString('yyyy-MM-dd')}" in action.toolTip()
-        assert f"End Date {end.toString('yyyy-MM-dd')}" in action.toolTip()
+        assert f"Start date {start.toString('yyyy-MM-dd')}" in action.toolTip()
+        assert f"End date {end.toString('yyyy-MM-dd')}" in action.toolTip()
         action.click()
         empty = tmp_path / "empty.pdf"
         choose_file(action, empty)
